@@ -56,6 +56,13 @@
   header { margin-bottom: 16px; }
   h1 { font-size: clamp(1.5rem, 5vw, 1.9rem); margin: 0; }
   .date { color: var(--sub); margin: 4px 0 0; }
+  .daytabs { display: flex; gap: 8px; margin-top: 10px; }
+  .daytab {
+    flex: 1 1 0; min-height: 44px; border-radius: 999px; cursor: pointer; font-weight: 700;
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+  }
+  .daytab[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  @media (prefers-color-scheme: dark) { .daytab[aria-pressed="true"] { color: #10241a; } }
   .school {
     display: flex; align-items: center; justify-content: space-between;
     gap: 8px; flex-wrap: wrap; margin-top: 8px; color: var(--sub); font-size: .95rem;
@@ -138,6 +145,10 @@
   <header>
     <h1>오늘 급식</h1>
     <p class="date" id="date"></p>
+    <div class="daytabs" role="group" aria-label="날짜 고르기">
+      <button type="button" class="daytab" data-day="0" aria-pressed="true">오늘</button>
+      <button type="button" class="daytab" data-day="1" aria-pressed="false">내일</button>
+    </div>
     <div class="school" id="schoolBar">
       <span id="schoolName"></span>
       <button class="btn" id="changeBtn" type="button">학교 바꾸기</button>
@@ -370,21 +381,44 @@
 
   /* ---------- 급식 보여 주기 ---------- */
   var mealBox = $("mealBox");
-  var ymd = koreaToday();
+  var baseYmd = koreaToday();
   var testDate = new URLSearchParams(location.search).get("date");
-  if (testDate && /^\d{8}$/.test(testDate)) ymd = testDate;
+  if (testDate && /^\d{8}$/.test(testDate)) baseYmd = testDate;
+  var dayOffset = 0;                 // 0 = 오늘, 1 = 내일
+  var ymd = baseYmd;
+  var loadSeq = 0;                   // 단추를 빨리 눌러도 마지막에 고른 날만 보이게
   $("date").textContent = prettyDate(ymd);
+
+  function addDays(d8, n) {
+    var d = new Date(+d8.slice(0, 4), +d8.slice(4, 6) - 1, +d8.slice(6, 8) + n);
+    var p = function (x) { return (x < 10 ? "0" : "") + x; };
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate());
+  }
+  function dayWord() { return dayOffset === 1 ? "내일" : "오늘"; }
+
+  function setDay(n) {
+    dayOffset = n;
+    ymd = addDays(baseYmd, n);
+    $("date").textContent = prettyDate(ymd);
+    Array.prototype.forEach.call(document.querySelectorAll(".daytab"), function (b) {
+      b.setAttribute("aria-pressed", String(+b.getAttribute("data-day") === n));
+    });
+    var s = fromUrl || loadSchool();
+    if (s && $("searchBox").classList.contains("hidden")) loadMeal(s);
+  }
 
   function loadMeal(school) {
     $("searchBox").classList.add("hidden");
     $("schoolBar").classList.remove("hidden");
     $("schoolName").textContent = school.name || "";
-    showLoading(mealBox, "오늘 급식을 불러오는 중이에요…");
+    var seq = ++loadSeq;
+    var want = ymd;
+    showLoading(mealBox, dayWord() + " 급식을 불러오는 중이에요…");
 
     callApi("mealServiceDietInfo", {
       ATPT_OFCDC_SC_CODE: school.office,
       SD_SCHUL_CODE: school.code,
-      MLSV_YMD: ymd
+      MLSV_YMD: want
     }).then(function (rows) {
       if (rows.length) return rows;
       // 급식이 없을 때: 학교 코드가 맞는지 한 번 더 확인해서, 틀렸으면 까닭을 보여 준다
@@ -399,12 +433,14 @@
         });
     }).then(function (rows) {
       var meals = toMeals(rows);
-      saveLastMeal({ office: school.office, code: school.code, ymd: ymd, meals: meals, fetchedAt: Date.now() });
+      saveLastMeal({ office: school.office, code: school.code, ymd: want, meals: meals, fetchedAt: Date.now() });
+      if (seq !== loadSeq) return;
       mealBox.innerHTML = "";
       renderMeals(meals);
     }).catch(function (err) {
+      if (seq !== loadSeq) return;
       $("legend").classList.add("hidden");
-      var last = !err.badSchool && loadLastMeal(school);
+      var last = !err.badSchool && loadLastMeal(school, want);
       if (!last) {
         showError(mealBox, err.message, function () { loadMeal(school); });
         return;
@@ -415,14 +451,14 @@
       box.setAttribute("role", "status");
       box.appendChild(el("p", "strong", "새 정보를 받아 오지 못해서 마지막으로 받아 온 정보를 보여 드려요."));
       box.appendChild(el("p", "", prettyTime(last.fetchedAt) + "에 받은 정보예요."));
-      if (last.ymd !== ymd) box.appendChild(el("p", "strong", "아래는 " + prettyDate(last.ymd) + " 급식이에요. 오늘 급식이 아니에요."));
+      if (last.ymd !== want) box.appendChild(el("p", "strong", "아래는 " + prettyDate(last.ymd) + " 급식이에요. " + dayWord() + " 급식이 아니에요."));
       box.appendChild(el("p", "why", "까닭: " + err.message));
       var b = el("button", "btn", "다시 시도");
       b.type = "button";
       b.addEventListener("click", function () { loadMeal(school); });
       box.appendChild(b);
       mealBox.appendChild(box);
-      renderMeals(last.meals, last.ymd !== ymd ? last.ymd : null);
+      renderMeals(last.meals, last.ymd !== want ? last.ymd : null);
     });
   }
 
@@ -441,7 +477,7 @@
   function renderMeals(meals, otherDay) {
     if (!meals.length) {
       if (otherDay) showNoticeInto(mealBox, prettyDate(otherDay) + "에는 급식이 없었어요", "");
-      else showNoticeInto(mealBox, "오늘은 급식이 없습니다", "주말·방학·휴일이거나 아직 식단이 올라오지 않았을 수 있어요.");
+      else showNoticeInto(mealBox, dayWord() + "은 급식이 없습니다", "주말·방학·휴일이거나 아직 식단이 올라오지 않았을 수 있어요.");
       $("legend").classList.add("hidden");
       return;
     }
@@ -474,11 +510,23 @@
 
   /* ---------- 마지막으로 받은 급식 저장 (이 기기에만) ---------- */
   var LAST_KEY = "lunch-app-last-meal";
+  var DAYS_KEY = "lunch-app-meals-by-day";   // 날짜별로 최근 7일치까지
   function saveLastMeal(data) {
-    try { localStorage.setItem(LAST_KEY, JSON.stringify(data)); } catch (e) {}
-  }
-  function loadLastMeal(school) {
     try {
+      localStorage.setItem(LAST_KEY, JSON.stringify(data));
+      var all = JSON.parse(localStorage.getItem(DAYS_KEY) || "{}");
+      all[data.office + "/" + data.code + "/" + data.ymd] = data;
+      var keys = Object.keys(all).sort(function (a, b) { return all[b].fetchedAt - all[a].fetchedAt; });
+      keys.slice(7).forEach(function (k) { delete all[k]; });
+      localStorage.setItem(DAYS_KEY, JSON.stringify(all));
+    } catch (e) {}
+  }
+  // 그 날짜에 받아 둔 것이 있으면 그것을, 없으면 마지막으로 받은 것을 준다
+  function loadLastMeal(school, want) {
+    try {
+      var all = JSON.parse(localStorage.getItem(DAYS_KEY) || "{}");
+      var hit = all[school.office + "/" + school.code + "/" + want];
+      if (hit && hit.meals) return hit;
       var v = JSON.parse(localStorage.getItem(LAST_KEY));
       if (v && v.office === school.office && v.code === school.code && v.meals) return v;
     } catch (e) {}
@@ -545,6 +593,11 @@
     ? { office: qs.get("office"), code: qs.get("school"), name: "" } : null;
   var start = fromUrl || loadSchool();
   if (start) loadMeal(start); else openSearch();
+
+  // [오늘] [내일] 단추
+  Array.prototype.forEach.call(document.querySelectorAll(".daytab"), function (b) {
+    b.addEventListener("click", function () { setDay(+b.getAttribute("data-day")); });
+  });
 
   // 인증키 칸
   function showKeyState() {

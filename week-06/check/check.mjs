@@ -86,6 +86,27 @@ try {
   check("메뉴에 <br/>·괄호 번호가 없음", list.every((n) => !/[<>]|[(（]\s*\d+(\.\d+)*\s*[)）]/.test(n)));
   check("알레르기 번호가 작게 붙음", await b.evaluate("document.querySelectorAll('.menu .allergy').length > 0"));
 
+  /* 2-0. [오늘] [내일] 단추 (11/13 금요일 기준 → 내일은 11/14 토요일, 11/12 목요일 기준 → 내일 11/13) */
+  check("처음에는 [오늘]이 눌려 있음", await b.evaluate("document.querySelector('.daytab[data-day=\"0\"]').getAttribute('aria-pressed') === 'true'"));
+  await b.goto(BASE + "?" + TEST + "&date=20261112", 500);
+  await b.waitFor("document.querySelector('.menu li')");
+  const thu = await menus();
+  await b.evaluate("document.querySelector('.daytab[data-day=\"1\"]').click()");
+  await b.waitFor("document.getElementById('date').textContent.includes('13일') && document.querySelector('.menu li')");
+  const fri = await menus();
+  check("[내일]을 누르면 내일 날짜와 급식이 나옴", (await b.evaluate("document.getElementById('date').textContent")).includes("11월 13일 금요일") &&
+    fri.join() === list.join() && fri.join() !== thu.join(), fri.join(" / "));
+  check("[내일]이 눌린 모양으로 바뀜", await b.evaluate("document.querySelector('.daytab[data-day=\"1\"]').getAttribute('aria-pressed') === 'true'"));
+  await b.goto(BASE + "?" + TEST + "&date=" + WEEKDAY, 500);
+  await b.waitFor("document.querySelector('.menu li')");
+  await b.evaluate("document.querySelector('.daytab[data-day=\"1\"]').click()");
+  await b.waitFor("document.querySelector('.notice') && !document.querySelector('.spinner')");
+  check("내일 급식이 없으면 '내일은 급식이 없습니다'", (await text()).includes("내일은 급식이 없습니다"));
+  await b.evaluate("document.querySelector('.daytab[data-day=\"1\"]').click(); document.querySelector('.daytab[data-day=\"0\"]').click()");
+  await sleep(2500);
+  check("단추를 빨리 눌러도 마지막에 고른 [오늘] 급식이 나옴", (await menus()).join() === list.join() &&
+    (await b.evaluate("document.getElementById('date').textContent")).includes("13일"));
+
   /* 2-1. 인증키 칸 (확인용 가짜 키만 쓴다) */
   const sent = [];
   b.onEvent((m) => { if (m.method === "Network.requestWillBeSent" && m.params.request.url.includes("open.neis.go.kr")) sent.push(m.params.request.url); });
