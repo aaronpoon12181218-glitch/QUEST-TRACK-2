@@ -60,11 +60,22 @@ try {
   check("아이콘 192·512·maskable 있음",
     m.icons.some((i) => i.sizes === "192x192") && m.icons.some((i) => i.sizes === "512x512" && i.purpose === "any") && m.icons.some((i) => i.purpose === "maskable"));
 
-  const swReady = await b.waitFor("navigator.serviceWorker && navigator.serviceWorker.getRegistration().then(r => !!(r && r.active))", 15000);
+  const corners = await b.evaluate(`Promise.all(${JSON.stringify(m.icons.map((i) => i.src))}.map(s => new Promise(ok => {
+    const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0); ok(g.getImageData(0, 0, 1, 1).data[3]); }; img.onerror = () => ok(-1); img.src = s; })))`);
+  check("아이콘 모서리가 비어 있지 않음 (흰 네모 방지)", corners.every((a) => a === 255), "모서리 불투명도 " + corners.join(", "));
+  const apple = await b.evaluate("(() => { const l = document.querySelector('link[rel=apple-touch-icon]'); return l && fetch(l.href).then(r => r.ok); })()");
+  check("아이폰 홈 화면 아이콘 파일을 받을 수 있음", apple === true);
+
+  const swReady =await b.waitFor("navigator.serviceWorker && navigator.serviceWorker.getRegistration().then(r => !!(r && r.active))", 15000);
   check("서비스 워커가 켜짐", swReady);
   await b.goto(BASE + "?" + TEST + "&date=" + WEEKDAY, 500);
   await b.waitFor("document.querySelector('.menu li')");
   check("서비스 워커가 앱을 맡음", await b.evaluate("!!navigator.serviceWorker.controller"));
+  const swSrc = await b.evaluate("fetch('sw.js', {cache: 'no-store'}).then(r => r.text())");
+  const ver = (swSrc.match(/const CACHE = "([^"]+)"/) || [])[1];
+  const keys = await b.evaluate("caches.keys()");
+  check("서비스 워커 보관함이 새 버전 하나만 남음", !!ver && keys.length === 1 && keys[0] === ver, keys.join(", "));
   const inst = await b.send("Page.getInstallabilityErrors");
   check("크롬이 '설치 가능'으로 판단", inst.installabilityErrors.length === 0,
     inst.installabilityErrors.map((e) => e.errorId).join(", "));
