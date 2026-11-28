@@ -1,0 +1,1409 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 커스텀 암호표 분석 & 해독/생성 시스템</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&family=Noto+Sans+KR:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Noto Sans KR', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'Segoe UI Symbol', 'Segoe UI Emoji', 'monospace'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc', 400: '#818cf8',
+                            500: '#6366f1', 600: '#4f46e5', 700: '#4338ca', 900: '#312e81',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); }
+        ::-webkit-scrollbar-thumb { background: rgba(99, 102, 241, 0.4); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(99, 102, 241, 0.7); }
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .drop-active { outline: 2px dashed #818cf8; outline-offset: 4px; }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans min-h-screen flex flex-col selection:bg-brand-500 selection:text-white">
+
+    <!-- Header -->
+    <header class="border-b border-slate-800 bg-slate-900/80 sticky top-0 z-40 backdrop-blur-md">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+            <div class="flex items-center space-x-3 min-w-0">
+                <div class="w-10 h-10 shrink-0 rounded-xl bg-gradient-to-tr from-brand-600 to-indigo-400 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+                    <i class="fa-solid fa-key text-xl text-white"></i>
+                </div>
+                <div class="min-w-0">
+                    <h1 class="font-bold text-lg text-slate-100 flex items-center gap-2">
+                        <span>CipherMatrix AI</span>
+                        <span class="text-xs font-normal px-2 py-0.5 rounded-full bg-brand-500/20 text-brand-300 border border-brand-500/30">v3</span>
+                    </h1>
+                    <p class="text-xs text-slate-400 truncate">커스텀 암호표 / 룬문자 / 윙딩어 AI 해독 및 암호화 시스템</p>
+                </div>
+            </div>
+            <button id="apiKeyStatusBtn" class="shrink-0 flex items-center space-x-2 text-xs px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition border border-slate-700">
+                <i class="fa-solid fa-microchip text-indigo-400"></i>
+                <span id="apiKeyStatusText">Gemini 키 (선택)</span>
+            </button>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- SECTION 1: Mapping Table -->
+        <section class="glass-panel rounded-2xl p-5 shadow-xl">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+                <div>
+                    <h2 class="text-base font-bold text-slate-100 flex items-center gap-2">
+                        <i class="fa-solid fa-table-cells text-brand-400"></i>
+                        1. 암호 대조표 (Mapping Table) 설정
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-1">대조표 사진을 올려 AI로 읽거나, 프리셋/직접 편집으로 암호표를 정하세요.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <select id="presetSelect" class="bg-slate-900 border border-slate-700 text-xs rounded-xl px-3 py-2 text-slate-200 focus:ring-2 focus:ring-brand-500 outline-none">
+                        <option value="wingdings">프리셋: Wingdings 글꼴 기호</option>
+                        <option value="rune">프리셋: 고대 룬 문자 (Elder Futhark)</option>
+                        <option value="atbash">프리셋: 아트바시 (Atbash Cipher)</option>
+                        <option value="caesar">프리셋: 시저 암호 (Caesar Shift +3)</option>
+                        <option value="morse">프리셋: 모스 부호 (Morse Code)</option>
+                        <option value="custom">사용자 지정 (Custom Table)</option>
+                    </select>
+                    <button id="tableImageBtn" class="flex items-center space-x-1.5 px-3 py-2 bg-gradient-to-r from-indigo-600 to-brand-600 hover:from-indigo-500 hover:to-brand-500 text-white text-xs font-medium rounded-xl shadow-md shadow-brand-500/20 transition">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i>
+                        <span>AI 대조표 이미지 인식</span>
+                    </button>
+                    <input type="file" id="tableImageInput" accept="image/*" class="hidden">
+                    <button id="exportJsonBtn" class="p-2 text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded-xl transition" title="암호표 JSON 내보내기">
+                        <i class="fa-solid fa-download"></i>
+                    </button>
+                    <button id="importJsonBtn" class="p-2 text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded-xl transition" title="암호표 JSON 불러오기">
+                        <i class="fa-solid fa-upload"></i>
+                    </button>
+                    <input type="file" id="jsonFileInput" accept=".json,application/json" class="hidden">
+                </div>
+            </div>
+
+            <div class="mt-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div class="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                        <span>등록된 대조 문자: <strong id="pairCount" class="text-brand-300 font-mono">0</strong>개</span>
+                        <span>•</span>
+                        <span id="aiAnalysisStatus" class="text-slate-400">AI 이미지 인식 준비됨</span>
+                        <span id="conflictNote" class="text-amber-400 hidden"></span>
+                    </div>
+                    <div class="flex items-center space-x-2">
+                        <input type="text" id="filterSearch" placeholder="대조표 검색..." class="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-1 text-slate-200 focus:outline-none focus:border-brand-500 w-36">
+                        <button id="addPairBtn" class="text-xs px-2.5 py-1 bg-brand-600/20 text-brand-300 hover:bg-brand-600/30 border border-brand-500/30 rounded-lg transition">
+                            <i class="fa-solid fa-plus mr-1"></i>항목 추가
+                        </button>
+                        <button id="clearTableBtn" class="text-xs px-2.5 py-1 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 rounded-lg transition">
+                            초기화
+                        </button>
+                    </div>
+                </div>
+                <div class="max-h-52 overflow-y-auto rounded-xl border border-slate-800 bg-slate-900/50 p-2">
+                    <div id="mappingGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 2: Workspace -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Input -->
+            <div id="inputPanel" class="glass-panel rounded-2xl p-5 shadow-xl flex flex-col">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800 mb-3">
+                    <div class="flex items-center space-x-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                        <h3 class="font-bold text-sm text-slate-200">원문 / 입력창 (Input)</h3>
+                    </div>
+                    <div class="bg-slate-900 p-1 rounded-xl border border-slate-800 flex items-center text-xs">
+                        <button id="modeDecryptBtn" class="px-3 py-1 rounded-lg font-medium transition">
+                            <i class="fa-solid fa-unlock-keyhole mr-1"></i>암호 해독
+                        </button>
+                        <button id="modeEncryptBtn" class="px-3 py-1 rounded-lg font-medium transition">
+                            <i class="fa-solid fa-lock mr-1"></i>암호 생성
+                        </button>
+                    </div>
+                </div>
+                <div class="relative flex-1 min-h-[220px] flex flex-col">
+                    <textarea id="inputText" placeholder="해독할 암호문이나 암호화할 평문을 입력하세요...&#10;암호문 사진은 아래 단추로 올리거나, 여기에 끌어다 놓거나, Ctrl+V 로 붙여 넣어도 돼요." class="w-full flex-1 p-3 bg-slate-900/80 border border-slate-800 rounded-xl font-mono text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500 resize-none leading-relaxed"></textarea>
+                    <div class="flex items-center justify-between mt-3 text-xs text-slate-400">
+                        <div class="flex items-center space-x-2">
+                            <button id="cipherImageBtn" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition flex items-center space-x-1" title="암호문 사진을 AI가 읽고 해독">
+                                <i class="fa-solid fa-camera text-indigo-400"></i>
+                                <span>암호문 사진 인식·해독</span>
+                            </button>
+                            <input type="file" id="cipherImageInput" accept="image/*" class="hidden">
+                            <button id="keyboardToggleBtn" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition">
+                                <i class="fa-solid fa-keyboard mr-1"></i>기호 키보드
+                            </button>
+                            <button id="clearInputBtn" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition">
+                                <i class="fa-solid fa-eraser mr-1"></i>지우기
+                            </button>
+                        </div>
+                        <span id="inputCharCount">0 자</span>
+                    </div>
+
+                    <!-- 올린 사진 보기 -->
+                    <div id="photoViewer" class="mt-3 hidden">
+                        <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+                            <span><i class="fa-solid fa-image text-brand-400 mr-1"></i>올린 사진 (보면서 아래 기호를 눌러 입력할 수 있어요)</span>
+                            <button id="photoCloseBtn" class="text-slate-500 hover:text-slate-300" title="사진 닫기"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <img id="photoImg" alt="올린 암호문 사진" class="w-full max-h-72 object-contain rounded-xl border border-slate-800 bg-white">
+                    </div>
+
+                    <!-- 기호 키보드 -->
+                    <div id="symbolKeyboard" class="mt-3 hidden">
+                        <div class="text-xs text-slate-400 mb-1"><i class="fa-solid fa-keyboard text-brand-400 mr-1"></i>누르면 입력창에 들어가요</div>
+                        <div id="symbolKeys" class="flex flex-wrap gap-1 max-h-40 overflow-y-auto p-2 rounded-xl bg-slate-950/60 border border-slate-800"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Output -->
+            <div class="glass-panel rounded-2xl p-5 shadow-xl flex flex-col">
+                <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-3">
+                    <div class="flex items-center space-x-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-brand-400 animate-pulse"></span>
+                        <h3 class="font-bold text-sm text-slate-200">변환 결과 (Output)</h3>
+                    </div>
+                    <div class="flex items-center space-x-2">
+                        <button id="copyBtn" class="px-3 py-1.5 bg-brand-600 hover:bg-brand-500 text-white text-xs font-medium rounded-lg shadow transition flex items-center space-x-1">
+                            <i class="fa-solid fa-copy"></i><span>복사</span>
+                        </button>
+                        <button id="downloadBtn" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg border border-slate-700 transition" title="텍스트 파일 저장">
+                            <i class="fa-solid fa-download"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="flex-1 min-h-[220px] flex flex-col">
+                    <div id="outputText" class="w-full flex-1 p-3 bg-slate-900/90 border border-slate-800 rounded-xl font-mono text-sm text-slate-100 overflow-y-auto whitespace-pre-wrap break-words leading-relaxed"></div>
+                    <p id="unmatchedNote" class="text-[11px] text-amber-400 mt-2 hidden"></p>
+                    <div class="mt-3 pt-3 border-t border-slate-800/80">
+                        <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+                            <span class="font-medium"><i class="fa-solid fa-eye text-brand-400 mr-1"></i>비주얼 기호 카드</span>
+                            <span class="text-[10px] text-slate-500">회색 카드 = 대조표에 없는 글자</span>
+                        </div>
+                        <div id="visualCardStream" class="flex items-center gap-1.5 overflow-x-auto py-2 px-1 min-h-[50px] bg-slate-950/60 rounded-xl border border-slate-800/50"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 3: AI -->
+        <section class="glass-panel rounded-2xl p-5 shadow-xl">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-3 border-b border-slate-800">
+                <div class="flex items-center space-x-3">
+                    <div class="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center border border-indigo-500/30">
+                        <i class="fa-solid fa-brain"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-sm text-slate-200">Gemini AI 스마트 해독 보정 & 문맥 분석</h3>
+                        <p class="text-xs text-slate-400">대조표에 없는 글자를 문맥으로 추론하거나 손상된 암호문의 의미를 복원합니다.</p>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button id="autoGuessBtn" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition flex items-center space-x-2" title="키 없이 이 컴퓨터에서 바로 계산">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <span>키 없이: 시저·아트바시 자동 추측</span>
+                    </button>
+                    <button id="aiAnalyzeBtn" class="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-purple-500/20 transition flex items-center space-x-2">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i>
+                        <span>AI 문맥 추론 (Gemini 키 필요)</span>
+                    </button>
+                </div>
+            </div>
+            <div id="aiAssistantBox" class="mt-4 p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs leading-relaxed text-slate-300 hidden">
+                <div class="flex items-center justify-between mb-2 pb-2 border-b border-slate-800">
+                    <span id="aiAssistantTitle" class="font-bold text-brand-300 flex items-center gap-1.5">
+                        <i class="fa-solid fa-star text-amber-400"></i> AI 심층 해석 보고서
+                    </span>
+                    <button id="aiBoxCloseBtn" class="text-slate-500 hover:text-slate-300">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+                <div id="aiAssistantContent" class="space-y-2 whitespace-pre-wrap break-words"></div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="border-t border-slate-800/80 bg-slate-950 py-4 mt-auto">
+        <div class="max-w-7xl mx-auto px-4 text-center text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
+            <span>CipherMatrix System &copy; 2026. Custom Cipher OCR & Transformation Platform.</span>
+            <span>Powered by Google Gemini</span>
+        </div>
+    </footer>
+
+    <!-- API Key Modal -->
+    <div id="apiKeyModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+        <div class="glass-panel w-full max-w-md rounded-2xl p-6 shadow-2xl border border-slate-700 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 class="font-bold text-slate-100 flex items-center gap-2">
+                    <i class="fa-solid fa-key text-brand-400"></i> Gemini API 키 설정
+                </h3>
+                <button id="apiModalCloseBtn" class="text-slate-400 hover:text-slate-200"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+                사진 인식과 AI 추론에는 Google Gemini API 키가 필요해요. 키는 파일에 적히지 않고, 이 브라우저에만 들어가요.
+                키는 <span class="text-brand-300">aistudio.google.com</span> 의 "Get API key" 에서 만들 수 있어요.
+            </p>
+            <div class="space-y-1.5">
+                <label for="apiKeyInput" class="text-xs font-semibold text-slate-400">Gemini API Key</label>
+                <input type="password" id="apiKeyInput" placeholder="AIzaSy..." autocomplete="off" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono">
+            </div>
+            <div class="space-y-1.5">
+                <label for="modelInput" class="text-xs font-semibold text-slate-400">모델 이름 (안 되면 다음 모델로 자동으로 바꿔 시도해요)</label>
+                <input type="text" id="modelInput" list="modelList" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono">
+                <datalist id="modelList">
+                    <option value="gemini-flash-latest">
+                    <option value="gemini-3-flash-preview">
+                    <option value="gemini-2.5-flash">
+                </datalist>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-300">
+                <input type="checkbox" id="rememberKey" class="accent-indigo-500">
+                이 기기에 기억하기 (공용 컴퓨터에서는 끄세요)
+            </label>
+            <div class="flex items-center justify-between pt-2">
+                <button id="forgetKeyBtn" class="px-3 py-2 text-xs text-rose-400 hover:text-rose-300">키 지우기</button>
+                <button id="saveKeyBtn" class="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white text-xs font-medium rounded-xl transition">저장 및 적용</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Modal -->
+    <div id="loadingModal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-md z-50 flex flex-col items-center justify-center p-4 hidden">
+        <div class="w-16 h-16 border-4 border-brand-500/20 border-t-brand-500 rounded-full animate-spin mb-4"></div>
+        <h4 id="loadingModalTitle" class="font-bold text-base text-slate-100"></h4>
+        <p id="loadingModalSubtitle" class="text-xs text-slate-400 mt-1 text-center"></p>
+    </div>
+
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <script>
+        // ===== 상태 =====
+        const STORAGE_KEY = 'ciphermatrix.geminiKey';
+        const STORAGE_MODEL = 'ciphermatrix.model';
+        const DEFAULT_MODEL = 'gemini-flash-latest';
+        const FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-2.5-flash'];
+
+        const state = {
+            apiKey: '',
+            model: DEFAULT_MODEL,
+            mode: 'decrypt',
+            mappingTable: {},   // { 평문: 암호기호 }
+            encodeMap: new Map(),
+            decodeMap: new Map(),
+            encodeMaxLen: 1,
+            decodeMaxLen: 1,
+            outputText: '',
+            busy: false
+        };
+
+        // ===== 프리셋 =====
+        const PRESETS = {
+            // 실제 Wingdings 글꼴에서 각 글자가 보이는 모양
+            wingdings: {
+                "A":"✌","B":"👌","C":"👍","D":"👎","E":"👈","F":"👉","G":"👆","H":"👇","I":"✋","J":"☺","K":"😐","L":"☹","M":"💣","N":"☠","O":"⚐","P":"🏱","Q":"✈","R":"☼","S":"💧","T":"❄","U":"🕆","V":"✞","W":"🕈","X":"✠","Y":"✡","Z":"☪",
+                "a":"♋","b":"♌","c":"♍","d":"♎","e":"♏","f":"♐","g":"♑","h":"♒","i":"♓","j":"🙰","k":"🙵","l":"●","m":"❍","n":"■","o":"□","p":"◻","q":"❑","r":"❒","s":"⬧","t":"⧫","u":"◆","v":"❖","w":"⬥","x":"⌧","y":"⍓","z":"⌘",
+                "0":"📁","1":"📂","2":"📄","3":"🗏","4":"🗐","5":"🗄","6":"⌛","7":"🖮","8":"🖰","9":"🖲",
+                "!":"🖉","\"":"✂","#":"✁","$":"👓","%":"🕭","&":"🕮","'":"🕯","(":"🕿",")":"✆"
+            },
+            // 룬 문자에는 대소문자가 없어서 대문자만 둠 (소문자는 자동으로 대문자로 봄)
+            rune: {
+                "A":"ᚨ","B":"ᛒ","C":"ᚲ","D":"ᛞ","E":"ᛖ","F":"ᚠ","G":"ᚷ","H":"ᚺ","I":"ᛁ","J":"ᛃ","K":"ᚲ","L":"ᛚ","M":"ᛗ","N":"ᚾ","O":"ᛟ","P":"ᛈ","Q":"ᚲ","R":"ᚱ","S":"ᛊ","T":"ᛏ","U":"ᚢ","V":"ᚢ","W":"ᚹ","X":"ᚲᛊ","Y":"ᛃ","Z":"ᛉ"
+            },
+            atbash: buildShiftTable(null),
+            caesar: buildShiftTable(3),
+            // 국제 모스 부호. 글자 사이는 한 칸, 단어 사이는 " / "
+            morse: {
+                "A":".-","B":"-...","C":"-.-.","D":"-..","E":".","F":"..-.","G":"--.","H":"....","I":"..","J":".---","K":"-.-","L":".-..","M":"--",
+                "N":"-.","O":"---","P":".--.","Q":"--.-","R":".-.","S":"...","T":"-","U":"..-","V":"...-","W":".--","X":"-..-","Y":"-.--","Z":"--..",
+                "0":"-----","1":".----","2":"..---","3":"...--","4":"....-","5":".....","6":"-....","7":"--...","8":"---..","9":"----.",
+                ".":".-.-.-",",":"--..--","?":"..--..","'":".----.","!":"-.-.--","(":"-.--.",")":"-.--.-","&":".-...",":":"---...",
+                ";":"-.-.-.","=":"-...-","+":".-.-.","-":"-....-","\"":".-..-.","@":".--.-."
+            }
+        };
+
+        // 표 종류: morse(점·선) / letters(보통 글자라 글자 인식 가능) / symbols(그림 기호)
+        function detectTableKind(table) {
+            const vals = Object.values(table).map(v => String(v));
+            if (!vals.length) return 'symbols';
+            if (vals.every(v => /^[.\-]+$/.test(v))) return 'morse';
+            if (vals.every(v => /^[A-Za-z0-9가-힣ㄱ-ㅎㅏ-ㅣ.,!?'"()\-:;]+$/.test(v))) return 'letters';
+            return 'symbols';
+        }
+
+        // 사진/손으로 쓴 점·선 모양을 . 과 - 로 맞춤
+        function normMorse(s) {
+            return String(s)
+                .replace(/[·•∙⋅●・°*]/g, '.')
+                .replace(/[−–—‒―_ー一]/g, '-')
+                .replace(/[|\\]/g, '/');
+        }
+
+        function morseEncode(input, encodeMap) {
+            const tokens = [];
+            const lines = input.split('\n').map(line => {
+                const words = line.trim().split(/\s+/).filter(Boolean).map(word =>
+                    Array.from(word).map(ch => {
+                        const code = encodeMap.get(ch) ?? encodeMap.get(ch.toUpperCase()) ?? encodeMap.get(ch.toLowerCase());
+                        tokens.push({ from: ch, to: code ?? ch, matched: code !== undefined });
+                        return code ?? ch;
+                    }).join(' ')
+                );
+                return words.join(' / ');
+            });
+            return { result: lines.join('\n'), tokens };
+        }
+
+        function morseDecode(input, decodeMap) {
+            const tokens = [];
+            const lines = normMorse(input).split('\n').map(line => {
+                const words = line.trim().split(/\s*\/\s*|\s{3,}/).filter(w => w.trim());
+                return words.map(word =>
+                    word.trim().split(/\s+/).map(code => {
+                        const plain = decodeMap.get(code);
+                        tokens.push({ from: code, to: plain ?? code, matched: plain !== undefined });
+                        return plain ?? `[${code}]`;
+                    }).join('')
+                ).join(' ');
+            });
+            return { result: lines.join('\n'), tokens };
+        }
+
+        // ===== 키 없이 시저·아트바시 자동 추측 =====
+        const EN_FREQ = [8.2,1.5,2.8,4.3,12.7,2.2,2.0,6.1,7.0,0.15,0.77,4.0,2.4,6.7,7.5,1.9,0.095,6.0,6.3,9.1,2.8,0.98,2.4,0.15,2.0,0.074];
+        const COMMON_WORDS = ['THE','AND','YOU','THAT','IS','IT','TO','OF','IN','HELLO','I','A','WE','ARE','THIS','FOR','HAVE','WITH','NOT','LOVE','SECRET','CODE','MEET'];
+
+        function applyShiftTable(text, table) {
+            return Array.from(text).map(ch => {
+                // 표는 평문→암호, 여기서는 거꾸로 풀어야 하므로 뒤집은 표를 씀
+                return table[ch] ?? ch;
+            }).join('');
+        }
+
+        function invertTable(t) {
+            const inv = {};
+            for (const [k, v] of Object.entries(t)) inv[v] = k;
+            return inv;
+        }
+
+        function englishScore(text) {
+            const letters = text.toUpperCase().replace(/[^A-Z]/g, '');
+            if (!letters.length) return -Infinity;
+            const counts = new Array(26).fill(0);
+            for (const c of letters) counts[c.charCodeAt(0) - 65]++;
+            let chi = 0;
+            for (let i = 0; i < 26; i++) {
+                const expected = letters.length * EN_FREQ[i] / 100;
+                chi += (counts[i] - expected) ** 2 / expected;
+            }
+            const words = text.toUpperCase().split(/[^A-Z]+/).filter(Boolean);
+            const bonus = words.filter(w => COMMON_WORDS.includes(w)).length;
+            return -chi / letters.length + bonus * 2;
+        }
+
+        function guessShiftCiphers(text) {
+            const candidates = [];
+            for (let s = 1; s < 26; s++) {
+                candidates.push({ label: `시저 ${s}칸 밀기`, table: buildShiftTable(s), preset: s === 3 ? 'caesar' : 'custom' });
+            }
+            candidates.push({ label: '아트바시 (A↔Z 뒤집기)', table: buildShiftTable(null), preset: 'atbash' });
+            return candidates
+                .map(c => {
+                    const plain = applyShiftTable(text, invertTable(c.table));
+                    return { ...c, plain, score: englishScore(plain) };
+                })
+                .sort((a, b) => b.score - a.score);
+        }
+
+        function buildShiftTable(shift) {
+            const t = {};
+            for (const [base] of [[65], [97]]) {
+                for (let i = 0; i < 26; i++) {
+                    const j = shift === null ? 25 - i : (i + shift) % 26;
+                    t[String.fromCharCode(base + i)] = String.fromCharCode(base + j);
+                }
+            }
+            return t;
+        }
+
+        // ===== 글자 맞추기 (순수 함수) =====
+        // 이모지 뒤에 붙는 보이지 않는 글자(FE0F 등)를 빼서 "☀️"와 "☀"를 같은 기호로 봄
+        function normSymbol(s) {
+            return String(s).normalize('NFC').replace(/[︎️‍]/g, '');
+        }
+
+        function buildMaps(table) {
+            const encodeMap = new Map();
+            const decodeMap = new Map();
+            const conflicts = [];
+            let encodeMaxLen = 1, decodeMaxLen = 1;
+            for (const [plain, cipher] of Object.entries(table)) {
+                if (!plain) continue;
+                encodeMap.set(plain, cipher);
+                encodeMaxLen = Math.max(encodeMaxLen, plain.length);
+                const c = normSymbol(cipher);
+                if (!c) continue;
+                if (decodeMap.has(c)) {
+                    conflicts.push({ cipher: c, kept: decodeMap.get(c), dropped: plain });
+                } else {
+                    decodeMap.set(c, plain);
+                    decodeMaxLen = Math.max(decodeMaxLen, c.length);
+                }
+            }
+            return { encodeMap, decodeMap, encodeMaxLen, decodeMaxLen, conflicts };
+        }
+
+        function codePointLen(str, idx) {
+            const cp = str.codePointAt(idx);
+            return cp > 0xFFFF ? 2 : 1;
+        }
+
+        // 가장 긴 것부터 맞춰 봄 (여러 글자 기호, 이모지도 됨)
+        function convertText(input, map, maxLen, caseFallback) {
+            let result = '';
+            const tokens = [];
+            let idx = 0;
+            while (idx < input.length) {
+                let hit = false;
+                for (let len = Math.min(maxLen, input.length - idx); len >= 1; len--) {
+                    const piece = input.substr(idx, len);
+                    let key = null;
+                    if (map.has(piece)) key = piece;
+                    else if (caseFallback) {
+                        if (map.has(piece.toUpperCase())) key = piece.toUpperCase();
+                        else if (map.has(piece.toLowerCase())) key = piece.toLowerCase();
+                    }
+                    if (key !== null) {
+                        const out = map.get(key);
+                        result += out;
+                        tokens.push({ from: piece, to: out, matched: true });
+                        idx += len;
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) {
+                    const step = codePointLen(input, idx);
+                    const ch = input.substr(idx, step);
+                    result += ch;
+                    tokens.push({ from: ch, to: ch, matched: false });
+                    idx += step;
+                }
+            }
+            return { result, tokens };
+        }
+
+        // ===== 화면 =====
+        const $ = id => document.getElementById(id);
+
+        window.addEventListener('DOMContentLoaded', () => {
+            try {
+                state.apiKey = localStorage.getItem(STORAGE_KEY) || '';
+                state.model = localStorage.getItem(STORAGE_MODEL) || DEFAULT_MODEL;
+            } catch (e) { /* 저장 공간을 못 쓰는 브라우저 */ }
+
+            $('apiKeyStatusBtn').addEventListener('click', openApiKeyModal);
+            $('apiModalCloseBtn').addEventListener('click', closeApiKeyModal);
+            $('saveKeyBtn').addEventListener('click', saveApiKey);
+            $('forgetKeyBtn').addEventListener('click', forgetApiKey);
+            $('apiKeyInput').addEventListener('keydown', e => { if (e.key === 'Enter') saveApiKey(); });
+
+            $('presetSelect').addEventListener('change', e => loadPreset(e.target.value));
+            $('tableImageBtn').addEventListener('click', () => $('tableImageInput').click());
+            $('tableImageInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) handleTableImage(f); });
+            $('exportJsonBtn').addEventListener('click', exportMappingJSON);
+            $('importJsonBtn').addEventListener('click', () => $('jsonFileInput').click());
+            $('jsonFileInput').addEventListener('change', importMappingJSON);
+            $('filterSearch').addEventListener('input', renderMappingTable);
+            $('addPairBtn').addEventListener('click', addNewPairRow);
+            $('clearTableBtn').addEventListener('click', clearMappingTable);
+
+            $('modeDecryptBtn').addEventListener('click', () => setMode('decrypt'));
+            $('modeEncryptBtn').addEventListener('click', () => setMode('encrypt'));
+            $('inputText').addEventListener('input', processConversion);
+            $('cipherImageBtn').addEventListener('click', () => $('cipherImageInput').click());
+            $('cipherImageInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) handleCipherImage(f); });
+            $('clearInputBtn').addEventListener('click', () => { $('inputText').value = ''; processConversion(); });
+            $('copyBtn').addEventListener('click', copyOutputToClipboard);
+            $('downloadBtn').addEventListener('click', downloadOutputTxt);
+            $('aiAnalyzeBtn').addEventListener('click', runAiSmartAnalysis);
+            $('autoGuessBtn').addEventListener('click', runAutoGuess);
+            $('keyboardToggleBtn').addEventListener('click', () => $('symbolKeyboard').classList.toggle('hidden'));
+            $('photoCloseBtn').addEventListener('click', hidePhoto);
+            $('aiBoxCloseBtn').addEventListener('click', () => $('aiAssistantBox').classList.add('hidden'));
+
+            setupDropAndPaste();
+            $('presetSelect').value = 'wingdings';
+            loadPreset('wingdings');
+            setMode('decrypt');
+            checkApiKeyStatus();
+        });
+
+        function showToast(message, type = 'info') {
+            const toast = document.createElement('div');
+            const bgColor = type === 'error' ? 'bg-rose-600' : type === 'success' ? 'bg-emerald-600' : 'bg-brand-600';
+            toast.className = `${bgColor} text-white text-xs px-4 py-2.5 rounded-xl shadow-lg flex items-center space-x-2 transition-all transform translate-y-2 opacity-0 pointer-events-auto max-w-sm`;
+            const icon = document.createElement('i');
+            icon.className = type === 'error' ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-circle-info';
+            const span = document.createElement('span');
+            span.textContent = message;
+            toast.append(icon, span);
+            $('toastContainer').appendChild(toast);
+            setTimeout(() => toast.classList.remove('translate-y-2', 'opacity-0'), 10);
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, type === 'error' ? 6000 : 3000);
+        }
+
+        // ===== API 키 =====
+        function openApiKeyModal() {
+            $('apiKeyInput').value = state.apiKey;
+            $('modelInput').value = state.model;
+            let remembered = false;
+            try { remembered = !!localStorage.getItem(STORAGE_KEY); } catch (e) {}
+            $('rememberKey').checked = remembered || !state.apiKey;
+            $('apiKeyModal').classList.remove('hidden');
+            $('apiKeyInput').focus();
+        }
+        function closeApiKeyModal() { $('apiKeyModal').classList.add('hidden'); }
+
+        function saveApiKey() {
+            const key = $('apiKeyInput').value.trim();
+            if (key && !/^[A-Za-z0-9_\-]{20,}$/.test(key)) {
+                showToast('키 모양이 이상해요. 앞뒤 공백이나 따옴표 없이 키만 붙여 넣어 주세요.', 'error');
+                return;
+            }
+            state.apiKey = key;
+            state.model = $('modelInput').value.trim() || DEFAULT_MODEL;
+            try {
+                if ($('rememberKey').checked && key) localStorage.setItem(STORAGE_KEY, key);
+                else localStorage.removeItem(STORAGE_KEY);
+                localStorage.setItem(STORAGE_MODEL, state.model);
+            } catch (e) {}
+            closeApiKeyModal();
+            checkApiKeyStatus();
+            showToast(key ? 'Gemini API 키를 적용했어요.' : 'API 키가 비어 있어요.', key ? 'success' : 'info');
+        }
+
+        function forgetApiKey() {
+            state.apiKey = '';
+            try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+            $('apiKeyInput').value = '';
+            checkApiKeyStatus();
+            showToast('이 기기에서 API 키를 지웠어요.', 'info');
+        }
+
+        function checkApiKeyStatus() {
+            const t = $('apiKeyStatusText');
+            t.textContent = state.apiKey ? 'Gemini 키 연결됨' : 'Gemini 키 (선택)';
+            t.classList.toggle('text-emerald-400', !!state.apiKey);
+        }
+
+        // ===== 대조표 =====
+        function setTable(table, { preset = 'custom' } = {}) {
+            state.mappingTable = table;
+            $('presetSelect').value = preset;
+            refreshTable();
+        }
+
+        function refreshTable() {
+            const maps = buildMaps(state.mappingTable);
+            Object.assign(state, maps);
+            state.tableKind = detectTableKind(state.mappingTable);
+            renderSymbolKeyboard();
+            const note = $('conflictNote');
+            if (maps.conflicts.length) {
+                const sample = maps.conflicts.slice(0, 3).map(c => `${c.cipher}=${c.kept}/${c.dropped}`).join(', ');
+                note.textContent = `• 같은 기호를 쓰는 글자 ${maps.conflicts.length}개 (해독할 땐 앞의 글자로 읽음: ${sample}${maps.conflicts.length > 3 ? ' …' : ''})`;
+                note.classList.remove('hidden');
+            } else {
+                note.classList.add('hidden');
+            }
+            renderMappingTable();
+            processConversion();
+        }
+
+        function loadPreset(presetKey) {
+            if (PRESETS[presetKey]) {
+                setTable({ ...PRESETS[presetKey] }, { preset: presetKey });
+            } else {
+                // 사용자 지정: 지금 표를 그대로 두고 편집
+                if (Object.keys(state.mappingTable).length === 0) {
+                    state.mappingTable = { "A": "⚡", "B": "🔥", "C": "💎" };
+                }
+                setTable(state.mappingTable);
+            }
+        }
+
+        function markCustom() { $('presetSelect').value = 'custom'; }
+
+        function renderMappingTable() {
+            const grid = $('mappingGrid');
+            const filter = $('filterSearch').value.toLowerCase();
+            grid.replaceChildren();
+            const entries = Object.entries(state.mappingTable);
+            $('pairCount').textContent = entries.length;
+
+            if (entries.length === 0) {
+                const empty = document.createElement('p');
+                empty.className = 'col-span-full text-xs text-slate-500 italic p-2';
+                empty.textContent = '대조표가 비어 있어요. 프리셋을 고르거나, 항목 추가 / 대조표 사진 인식을 해 보세요.';
+                grid.appendChild(empty);
+                return;
+            }
+
+            for (const [plain, cipher] of entries) {
+                if (filter && !plain.toLowerCase().includes(filter) && !String(cipher).toLowerCase().includes(filter)) continue;
+
+                const card = document.createElement('div');
+                card.className = 'flex items-center justify-between p-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-brand-500/50 transition group';
+
+                const row = document.createElement('div');
+                row.className = 'flex items-center space-x-1.5 w-full';
+
+                const keyInput = document.createElement('input');
+                keyInput.type = 'text';
+                keyInput.value = plain;
+                keyInput.title = '평문 글자';
+                keyInput.className = 'w-1/2 min-w-0 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-center text-xs font-mono font-bold text-indigo-300 focus:outline-none focus:border-brand-500';
+                keyInput.addEventListener('change', () => renameKey(plain, keyInput.value, keyInput));
+
+                const arrow = document.createElement('span');
+                arrow.className = 'text-slate-600 text-[10px]';
+                arrow.innerHTML = '<i class="fa-solid fa-arrow-right-long"></i>';
+
+                const valInput = document.createElement('input');
+                valInput.type = 'text';
+                valInput.value = cipher;
+                valInput.title = '암호 기호';
+                valInput.className = 'w-1/2 min-w-0 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-center text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-brand-500';
+                valInput.addEventListener('change', () => {
+                    state.mappingTable[plain] = valInput.value;
+                    markCustom();
+                    refreshTable();
+                });
+
+                row.append(keyInput, arrow, valInput);
+
+                const del = document.createElement('button');
+                del.className = 'ml-1 text-slate-600 hover:text-rose-400 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 transition text-xs';
+                del.title = '이 항목 지우기';
+                del.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+                del.addEventListener('click', () => {
+                    delete state.mappingTable[plain];
+                    markCustom();
+                    refreshTable();
+                });
+
+                card.append(row, del);
+                grid.appendChild(card);
+            }
+        }
+
+        function renameKey(oldKey, newKey, inputEl) {
+            if (newKey === oldKey) return;
+            if (!newKey) {
+                showToast('평문 칸은 비울 수 없어요. 항목을 없애려면 ✕ 를 누르세요.', 'error');
+                inputEl.value = oldKey;
+                return;
+            }
+            if (Object.prototype.hasOwnProperty.call(state.mappingTable, newKey)) {
+                showToast(`"${newKey}" 는 이미 표에 있어요.`, 'error');
+                inputEl.value = oldKey;
+                return;
+            }
+            // 순서를 지키면서 이름만 바꿈
+            const next = {};
+            for (const [k, v] of Object.entries(state.mappingTable)) next[k === oldKey ? newKey : k] = v;
+            state.mappingTable = next;
+            markCustom();
+            refreshTable();
+        }
+
+        function addNewPairRow() {
+            let key = '?';
+            let n = 1;
+            while (Object.prototype.hasOwnProperty.call(state.mappingTable, key)) key = '?' + n++;
+            state.mappingTable[key] = '❓';
+            $('filterSearch').value = '';
+            markCustom();
+            refreshTable();
+            const grid = $('mappingGrid');
+            const last = grid.lastElementChild && grid.lastElementChild.querySelector('input');
+            if (last) { last.scrollIntoView({ block: 'nearest' }); last.select(); }
+        }
+
+        function clearMappingTable() {
+            setTable({});
+            showToast('암호표를 비웠어요.', 'info');
+        }
+
+        function exportMappingJSON() {
+            const blob = new Blob([JSON.stringify(state.mappingTable, null, 2)], { type: 'application/json' });
+            downloadBlob(blob, 'custom_cipher_mapping.json');
+            showToast('암호표 JSON 을 내보냈어요.', 'success');
+        }
+
+        function cleanTable(obj) {
+            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+            const out = {};
+            for (const [k, v] of Object.entries(obj)) {
+                const key = String(k).trim();
+                if (!key || v === null || v === undefined) continue;
+                const val = typeof v === 'object' ? JSON.stringify(v) : String(v).trim();
+                if (val) out[key] = val;
+            }
+            return out;
+        }
+
+        function importMappingJSON(event) {
+            const file = event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = e => {
+                try {
+                    const table = cleanTable(JSON.parse(e.target.result));
+                    if (!table || Object.keys(table).length === 0) throw new Error('empty');
+                    setTable(table);
+                    showToast(`암호표 ${Object.keys(table).length}개 항목을 불러왔어요.`, 'success');
+                } catch (err) {
+                    showToast('읽을 수 없는 JSON 이에요. { "A": "✌", ... } 모양이어야 해요.', 'error');
+                }
+            };
+            reader.onerror = () => showToast('파일을 읽지 못했어요.', 'error');
+            reader.readAsText(file);
+        }
+
+        // ===== 변환 =====
+        function setMode(newMode) {
+            state.mode = newMode;
+            const on = 'px-3 py-1 rounded-lg font-medium transition text-white bg-brand-600 shadow';
+            const off = 'px-3 py-1 rounded-lg font-medium transition text-slate-400 hover:text-slate-200';
+            $('modeDecryptBtn').className = newMode === 'decrypt' ? on : off;
+            $('modeEncryptBtn').className = newMode === 'encrypt' ? on : off;
+            renderSymbolKeyboard();
+            $('inputText').placeholder = newMode === 'decrypt'
+                ? '해독할 암호문을 입력하세요...\n암호문 사진은 아래 단추로 올리거나, 여기에 끌어다 놓거나, Ctrl+V 로 붙여 넣어도 돼요.'
+                : '암호로 바꿀 평문을 입력하세요...';
+            processConversion();
+        }
+
+        function processConversion() {
+            const input = $('inputText').value;
+            $('inputCharCount').textContent = `${Array.from(input).length} 자`;
+            const out = $('outputText');
+            const stream = $('visualCardStream');
+            const note = $('unmatchedNote');
+
+            if (!input) {
+                state.outputText = '';
+                out.innerHTML = '<span class="text-slate-600 italic">변환된 결과가 여기에 표시됩니다.</span>';
+                stream.innerHTML = '<span class="text-xs text-slate-600 px-2 italic">입력 문자의 비주얼 카드가 표시됩니다.</span>';
+                note.classList.add('hidden');
+                return;
+            }
+
+            const isMorse = state.tableKind === 'morse';
+            const { result, tokens } = state.mode === 'encrypt'
+                ? (isMorse ? morseEncode(input, state.encodeMap) : convertText(input, state.encodeMap, state.encodeMaxLen, true))
+                : (isMorse ? morseDecode(input, state.decodeMap) : convertText(normSymbol(input), state.decodeMap, state.decodeMaxLen, false));
+
+            state.outputText = result;
+            out.textContent = result;
+            renderVisualCardStream(tokens);
+
+            const missing = [...new Set(tokens.filter(t => !t.matched && t.from.trim()).map(t => t.from))];
+            if (missing.length) {
+                note.textContent = `대조표에 없는 글자 ${missing.length}종: ${missing.slice(0, 12).join(' ')}${missing.length > 12 ? ' …' : ''} → 그대로 두었어요. 아래 "AI 문맥 추론"으로 채워 볼 수 있어요.`;
+                note.classList.remove('hidden');
+            } else {
+                note.classList.add('hidden');
+            }
+        }
+
+        function renderVisualCardStream(tokens) {
+            const container = $('visualCardStream');
+            container.replaceChildren();
+            const LIMIT = 60;
+            const shown = tokens.filter(t => t.from !== '\n' && t.from !== '\r');
+            const show = s => s === ' ' ? '␣' : s;
+
+            for (const tok of shown.slice(0, LIMIT)) {
+                // 위 = 원래 글자, 아래 = 바뀐 글자
+                const card = document.createElement('div');
+                card.className = `flex flex-col items-center justify-center px-2 py-1 min-w-[36px] rounded-lg border text-xs font-mono transition ${
+                    tok.matched ? 'bg-slate-900 border-brand-500/40 text-brand-200' : 'bg-slate-950 border-slate-800 text-slate-500'}`;
+                const top = document.createElement('span');
+                top.className = 'text-[10px] text-indigo-400 font-bold';
+                top.textContent = show(tok.from);
+                const bottom = document.createElement('span');
+                bottom.className = `text-xs ${tok.matched ? 'text-amber-300' : 'text-slate-500'} font-bold`;
+                bottom.textContent = show(tok.to);
+                card.append(top, bottom);
+                container.appendChild(card);
+            }
+            if (shown.length > LIMIT) {
+                const badge = document.createElement('span');
+                badge.className = 'text-[10px] text-slate-500 px-2 self-center whitespace-nowrap';
+                badge.textContent = `+${shown.length - LIMIT}개 더 있음`;
+                container.appendChild(badge);
+            }
+        }
+
+        async function copyOutputToClipboard() {
+            if (!state.outputText) { showToast('복사할 결과가 없어요.', 'error'); return; }
+            try {
+                await navigator.clipboard.writeText(state.outputText);
+            } catch (e) {
+                const ta = document.createElement('textarea');
+                ta.value = state.outputText;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                ta.remove();
+            }
+            showToast('변환 결과를 복사했어요.', 'success');
+        }
+
+        function downloadOutputTxt() {
+            if (!state.outputText) { showToast('저장할 결과가 없어요.', 'error'); return; }
+            downloadBlob(new Blob([state.outputText], { type: 'text/plain;charset=utf-8' }), 'deciphered_output.txt');
+            showToast('결과를 텍스트 파일로 저장했어요.', 'success');
+        }
+
+        function downloadBlob(blob, name) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        // ===== 사진 끌어다 놓기 / 붙여 넣기 =====
+        function setupDropAndPaste() {
+            const panel = $('inputPanel');
+            panel.addEventListener('dragover', e => {
+                if ([...e.dataTransfer.items].some(i => i.kind === 'file')) { e.preventDefault(); panel.classList.add('drop-active'); }
+            });
+            panel.addEventListener('dragleave', () => panel.classList.remove('drop-active'));
+            panel.addEventListener('drop', e => {
+                panel.classList.remove('drop-active');
+                const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
+                if (f) { e.preventDefault(); handleCipherImage(f); }
+            });
+            document.addEventListener('paste', e => {
+                const item = [...(e.clipboardData?.items || [])].find(i => i.kind === 'file' && i.type.startsWith('image/'));
+                if (item) { e.preventDefault(); handleCipherImage(item.getAsFile()); }
+            });
+        }
+
+        // ===== 사진 준비 =====
+        // 큰 사진은 줄여서 보냄 (너무 크면 API 가 거절함)
+        async function prepareImage(file) {
+            if (!file || !(file.type || '').startsWith('image/') && !/\.(heic|heif)$/i.test(file.name || '')) {
+                throw new Error('사진 파일이 아니에요. PNG, JPG 같은 그림 파일을 올려 주세요.');
+            }
+            const mime = file.type || 'image/jpeg';
+            const MAX_SIDE = 2048;
+            let bitmap = null;
+            try { bitmap = await createImageBitmap(file); } catch (e) { bitmap = null; }
+
+            if (!bitmap) {
+                // 브라우저가 못 여는 형식(HEIC 등)은 그대로 보냄
+                if (file.size > 15 * 1024 * 1024) throw new Error('사진이 너무 커요 (15MB 넘음). 줄여서 다시 올려 주세요.');
+                return { data: await blobToBase64(file), mimeType: mime };
+            }
+
+            const small = Math.max(bitmap.width, bitmap.height) <= MAX_SIDE && file.size <= 4 * 1024 * 1024
+                && ['image/png', 'image/jpeg', 'image/webp'].includes(mime);
+            if (small) {
+                bitmap.close && bitmap.close();
+                return { data: await blobToBase64(file), mimeType: mime };
+            }
+
+            const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(bitmap.width * scale);
+            canvas.height = Math.round(bitmap.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            bitmap.close && bitmap.close();
+            const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92));
+            return { data: await blobToBase64(blob), mimeType: 'image/jpeg' };
+        }
+
+        function blobToBase64(blob) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result).split(',')[1]);
+                reader.onerror = () => reject(new Error('사진 파일을 읽지 못했어요.'));
+                reader.readAsDataURL(blob);
+            });
+        }
+
+        // ===== Gemini 부르기 =====
+        function explainApiError(status, msg) {
+            if (/API key not valid|API_KEY_INVALID/i.test(msg)) return 'API 키가 올바르지 않아요. 키를 다시 확인해 주세요.';
+            if (/location is not supported/i.test(msg)) return '지금 있는 지역에서는 이 API 를 쓸 수 없어요.';
+            if (status === 403) return '이 API 키로는 쓸 수 없어요 (키 권한 또는 제한 설정 확인). ' + msg;
+            if (status === 429) return '사용 한도를 넘었어요. 1분쯤 기다렸다가 다시 해 보세요.';
+            if (status === 413) return '사진이 너무 커요. 더 작은 사진으로 해 보세요.';
+            if (status >= 500) return '구글 서버가 바빠요. 잠시 뒤 다시 해 보세요. (' + status + ')';
+            return `요청이 거절됐어요 (${status}): ${msg}`;
+        }
+
+        async function callGemini(parts, { json = false, system = '' } = {}) {
+            if (!state.apiKey) {
+                openApiKeyModal();
+                throw new Error('먼저 Gemini API 키를 넣어 주세요.');
+            }
+            const payload = { contents: [{ role: 'user', parts }] };
+            if (system) payload.systemInstruction = { parts: [{ text: system }] };
+            if (json) payload.generationConfig = { responseMimeType: 'application/json' };
+            const body = JSON.stringify(payload);
+
+            const models = [...new Set([state.model, ...FALLBACK_MODELS].filter(Boolean))];
+            let lastNotFound = '';
+            for (const model of models) {
+                let res;
+                try {
+                    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': state.apiKey },
+                        body
+                    });
+                } catch (e) {
+                    throw new Error('Gemini 서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.');
+                }
+                let data = null;
+                try { data = await res.json(); } catch (e) {}
+
+                if (!res.ok) {
+                    const msg = data?.error?.message || res.statusText || '';
+                    // 모델 이름이 없어졌거나 바뀐 경우 → 다음 모델로
+                    if (res.status === 404 || /not found|is not supported for generateContent/i.test(msg)) {
+                        lastNotFound = `${model}: ${msg}`;
+                        continue;
+                    }
+                    throw new Error(explainApiError(res.status, msg));
+                }
+
+                const cand = data?.candidates?.[0];
+                if (!cand) {
+                    const block = data?.promptFeedback?.blockReason;
+                    throw new Error(block ? `AI 가 이 요청을 막았어요 (${block}).` : 'AI 답이 비어 있어요.');
+                }
+                const text = (cand.content?.parts || [])
+                    .filter(p => typeof p.text === 'string' && !p.thought)
+                    .map(p => p.text).join('').trim();
+                if (!text) throw new Error(`AI 답이 비어 있어요${cand.finishReason ? ' (' + cand.finishReason + ')' : ''}.`);
+
+                if (model !== state.model) {
+                    state.model = model;
+                    try { localStorage.setItem(STORAGE_MODEL, model); } catch (e) {}
+                }
+                return text;
+            }
+            throw new Error('쓸 수 있는 Gemini 모델을 찾지 못했어요. API 설정에서 모델 이름을 바꿔 보세요. (' + lastNotFound + ')');
+        }
+
+        function parseJsonLoose(text) {
+            let t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+            try { return JSON.parse(t); } catch (e) {}
+            const s = t.indexOf('{'), e = t.lastIndexOf('}');
+            if (s !== -1 && e > s) {
+                try { return JSON.parse(t.slice(s, e + 1)); } catch (err) {}
+            }
+            throw new Error('AI 답을 읽지 못했어요 (JSON 모양이 아님). 다시 한 번 해 보세요.');
+        }
+
+        function showLoadingModal(title, subtitle) {
+            $('loadingModalTitle').textContent = title;
+            $('loadingModalSubtitle').textContent = subtitle;
+            $('loadingModal').classList.remove('hidden');
+        }
+        function hideLoadingModal() { $('loadingModal').classList.add('hidden'); }
+
+        async function withBusy(title, subtitle, fn) {
+            if (state.busy) { showToast('아직 일하는 중이에요. 잠시만요.', 'info'); return; }
+            state.busy = true;
+            showLoadingModal(title, subtitle);
+            try { await fn(); }
+            catch (err) { console.error(err); showToast(err.message || String(err), 'error'); }
+            finally { state.busy = false; hideLoadingModal(); }
+        }
+
+        function tableForPrompt() {
+            const entries = Object.entries(state.mappingTable);
+            if (!entries.length) return '(no lookup table provided)';
+            return entries.map(([p, c]) => `${JSON.stringify(c)} -> ${JSON.stringify(p)}`).join('\n');
+        }
+
+        // ===== 대조표 사진 =====
+        function handleTableImage(file) {
+            if (!state.apiKey) {
+                showToast('대조표 사진 읽기는 Gemini 키가 있어야 돼요. 키 없이는 "항목 추가"로 직접 넣거나 JSON 을 불러오세요.', 'error');
+                return;
+            }
+            return withBusy('AI 대조표 이미지 분석 중...', '사진 속 암호 기호와 평문 글자를 1:1 로 짝짓고 있어요.', async () => {
+                const img = await prepareImage(file);
+                const prompt = `You are an expert at reading cipher / substitution lookup tables from images.
+Extract every pair between a plaintext character (letters, digits, Korean jamo, punctuation...) and its cipher symbol shown in the image.
+
+Rules:
+- Return ONLY a JSON object: keys are plaintext characters, values are the cipher symbols.
+- For each symbol, output the closest existing Unicode character or emoji (e.g. "✌", "ᚠ", "★", "♋"). Never output a description like "a triangle".
+- If the symbol is a drawn shape with no Unicode equivalent, pick one visually similar Unicode character and use it consistently, and never give two different plaintext characters the same symbol.
+- Keep the case of plaintext letters as shown. If the table shows only one case, use uppercase.
+Example: {"A":"✌","B":"👌","C":"👍"}`;
+                const text = await callGemini([{ text: prompt }, { inlineData: img }], { json: true });
+                const table = cleanTable(parseJsonLoose(text));
+                const count = table ? Object.keys(table).length : 0;
+                if (!count) throw new Error('사진에서 대조표를 찾지 못했어요. 표가 잘 보이게 더 선명한 사진으로 해 보세요.');
+                setTable(table);
+                const status = $('aiAnalysisStatus');
+                status.textContent = `✨ AI 가 ${count}개 대조 쌍을 읽었어요 (틀린 칸은 직접 고쳐 주세요)`;
+                status.className = 'text-emerald-400 font-medium';
+                showToast(`대조표 ${count}개 항목을 적용했어요.`, 'success');
+            });
+        }
+
+        // ===== 사진 보기 =====
+        let photoUrl = null;
+        function showPhoto(file) {
+            if (photoUrl) URL.revokeObjectURL(photoUrl);
+            photoUrl = URL.createObjectURL(file);
+            $('photoImg').src = photoUrl;
+            $('photoViewer').classList.remove('hidden');
+        }
+        function hidePhoto() {
+            $('photoViewer').classList.add('hidden');
+            $('photoImg').removeAttribute('src');
+            if (photoUrl) { URL.revokeObjectURL(photoUrl); photoUrl = null; }
+        }
+
+        // ===== 기호 키보드 =====
+        function insertAtCursor(text) {
+            const ta = $('inputText');
+            const start = ta.selectionStart ?? ta.value.length;
+            const end = ta.selectionEnd ?? ta.value.length;
+            ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
+            ta.selectionStart = ta.selectionEnd = start + text.length;
+            processConversion();
+        }
+        function backspaceAtCursor() {
+            const ta = $('inputText');
+            const pos = ta.selectionStart ?? ta.value.length;
+            if (ta.selectionEnd > pos) { insertAtCursor(''); return; }
+            if (pos === 0) return;
+            const before = Array.from(ta.value.slice(0, pos));
+            before.pop();
+            const head = before.join('');
+            ta.value = head + ta.value.slice(pos);
+            ta.selectionStart = ta.selectionEnd = head.length;
+            processConversion();
+        }
+
+        function renderSymbolKeyboard() {
+            const box = $('symbolKeys');
+            if (!box) return;
+            box.replaceChildren();
+            let keys;
+            if (state.tableKind === 'morse') {
+                keys = [['·', '.'], ['−', '-'], ['글자 띄우기', ' '], ['단어 / ', ' / ']];
+            } else if (state.mode === 'decrypt') {
+                keys = [...new Set(Object.values(state.mappingTable).map(String).filter(Boolean))].map(v => [v, v]);
+            } else {
+                keys = Object.keys(state.mappingTable).map(k => [k, k]);
+            }
+            keys.push(['␣ 띄어쓰기', ' '], ['↵ 줄바꿈', '\n']);
+
+            const makeBtn = (label, onClick, extra = '') => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'min-w-[36px] px-2 py-1 rounded-lg bg-slate-900 hover:bg-brand-600/30 border border-slate-700 text-sm font-mono text-amber-300 ' + extra;
+                b.textContent = label;
+                // 누를 때 입력창 커서를 잃지 않게
+                b.addEventListener('mousedown', e => e.preventDefault());
+                b.addEventListener('click', onClick);
+                return b;
+            };
+            for (const [label, value] of keys) {
+                const isWord = label.length > 2;
+                box.appendChild(makeBtn(label, () => insertAtCursor(value), isWord ? 'text-xs text-slate-300' : ''));
+            }
+            box.appendChild(makeBtn('⌫ 지우기', backspaceAtCursor, 'text-xs text-rose-300'));
+        }
+
+        // ===== 키 없이 글자 인식 (Tesseract.js) =====
+        let tesseractLoading = null;
+        function loadTesseract() {
+            if (window.Tesseract) return Promise.resolve();
+            if (!tesseractLoading) {
+                tesseractLoading = new Promise((resolve, reject) => {
+                    const s = document.createElement('script');
+                    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+                    s.onload = () => resolve();
+                    s.onerror = () => { tesseractLoading = null; reject(new Error('글자 인식 도구를 받아 오지 못했어요. 인터넷 연결을 확인해 주세요.')); };
+                    document.head.appendChild(s);
+                });
+            }
+            return tesseractLoading;
+        }
+
+        // 작은 사진은 키우고 흑백으로 바꿔서 글자가 잘 보이게
+        async function imageForOcr(file) {
+            let bitmap;
+            try { bitmap = await createImageBitmap(file); }
+            catch (e) { throw new Error('이 사진 형식은 브라우저가 열 수 없어요. PNG 나 JPG 로 바꿔서 올려 주세요.'); }
+            const longSide = Math.max(bitmap.width, bitmap.height);
+            const scale = longSide < 1200 ? 1200 / longSide : Math.min(1, 2500 / longSide);
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(bitmap.width * scale);
+            canvas.height = Math.round(bitmap.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.filter = 'grayscale(1) contrast(1.4)';
+            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            bitmap.close && bitmap.close();
+            return canvas;
+        }
+
+        async function localOcr(file, kind) {
+            const canvas = await imageForOcr(file);
+            await loadTesseract();
+            const wantKorean = kind === 'letters' && Object.entries(state.mappingTable).some(([k, v]) => /[가-힣ㄱ-ㅣ]/.test(k + v));
+            const STATUS = { 'loading tesseract core': '인식 도구 준비', 'loading language traineddata': '글자 자료 받는 중 (처음 한 번만 오래 걸려요)', 'initializing api': '준비하는 중', 'recognizing text': '글자 읽는 중' };
+            const worker = await Tesseract.createWorker(wantKorean ? 'kor+eng' : 'eng', 1, {
+                logger: m => {
+                    const label = STATUS[m.status] || m.status;
+                    $('loadingModalSubtitle').textContent = `${label} ${m.progress ? Math.round(m.progress * 100) + '%' : ''}`;
+                }
+            });
+            try {
+                const params = { preserve_interword_spaces: '1' };
+                if (kind === 'morse') params.tessedit_char_whitelist = '.-/ ·•−–—_|';
+                await worker.setParameters(params);
+                const { data } = await worker.recognize(canvas);
+                return (data.text || '').replace(/\n{3,}/g, '\n\n').trim();
+            } finally {
+                await worker.terminate();
+            }
+        }
+
+        // ===== 암호문 사진 → 읽기 + 해독 =====
+        function handleCipherImage(file) {
+            showPhoto(file);
+            if (state.apiKey) return handleCipherImageGemini(file);
+
+            // 키 없음: 그림 기호 표는 기계가 못 읽으니 키보드로 입력
+            const kind = state.mode === 'encrypt' ? 'letters' : state.tableKind;
+            if (kind === 'symbols') {
+                $('symbolKeyboard').classList.remove('hidden');
+                showToast('그림 기호는 키 없이 자동으로 못 읽어요. 사진을 보면서 아래 기호 키보드를 눌러 입력해 주세요.', 'info');
+                $('photoViewer').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                return;
+            }
+            return withBusy('사진 속 글자 읽는 중...', '인식 도구 준비', async () => {
+                const text = await localOcr(file, kind);
+                if (!text) throw new Error('사진에서 글자를 찾지 못했어요. 글자가 크고 선명하게 보이게 찍어 주세요.');
+                $('inputText').value = text;
+                processConversion();
+                $('symbolKeyboard').classList.toggle('hidden', kind !== 'morse');
+                showToast('사진 속 글자를 읽었어요! 틀린 글자는 입력창에서 고쳐 주세요.', 'success');
+            });
+        }
+
+        function handleCipherImageGemini(file) {
+            return withBusy('암호문 사진 해독 중...', '사진 속 기호를 대조표와 맞춰 읽고 뜻을 풀고 있어요.', async () => {
+                const img = await prepareImage(file);
+                const prompt = `You are a cipher decoding assistant. The image contains a message written in a cipher (symbols, runes, Wingdings-like icons, shifted letters, etc.). It may also contain its own key/legend table.
+
+Current lookup table (cipher symbol -> plaintext):
+${tableForPrompt()}
+
+Steps:
+1. Transcribe the cipher message in the image, in reading order, keeping spaces and line breaks.
+   - When a symbol in the image matches a symbol in the lookup table, write EXACTLY that table symbol (same Unicode character) so a computer can match it.
+   - Otherwise write the closest Unicode character.
+2. If the image itself contains a key/legend table, extract it as plaintext -> symbol pairs.
+3. Decode the message to plaintext using the lookup table (and the legend in the image if present). Use context to fill gaps.
+4. If the plaintext is not Korean, also translate it into natural Korean.
+
+Return ONLY this JSON:
+{
+  "ciphertext": "transcribed cipher symbols",
+  "plaintext": "decoded message",
+  "korean": "Korean translation, or empty string if plaintext is already Korean",
+  "table_in_image": {"A": "symbol"},
+  "notes": "short explanation in Korean: uncertain symbols, how you decoded"
+}
+Use {} for table_in_image when the image has no legend.`;
+                const text = await callGemini([{ text: prompt }, { inlineData: img }], { json: true });
+                const r = parseJsonLoose(text);
+                const cipher = typeof r.ciphertext === 'string' ? r.ciphertext.trim() : '';
+                if (!cipher && !r.plaintext) throw new Error('사진에서 암호문을 찾지 못했어요. 글자가 잘 보이게 찍어 주세요.');
+
+                if (cipher) {
+                    $('inputText').value = cipher;
+                    setMode('decrypt');
+                }
+                showCipherReport(r);
+                showToast('사진을 읽고 해독했어요!', 'success');
+            });
+        }
+
+        function showCipherReport(r) {
+            const box = $('aiAssistantBox');
+            const content = $('aiAssistantContent');
+            content.replaceChildren();
+
+            const add = (label, value, cls = '') => {
+                if (!value) return;
+                const wrap = document.createElement('div');
+                const h = document.createElement('div');
+                h.className = 'font-bold text-slate-200';
+                h.textContent = label;
+                const p = document.createElement('div');
+                p.className = cls || 'text-slate-300';
+                p.textContent = value;
+                wrap.append(h, p);
+                content.appendChild(wrap);
+            };
+            add('📷 사진에서 읽은 암호문', r.ciphertext, 'font-mono text-amber-300');
+            add('🔓 AI 가 푼 평문', r.plaintext, 'text-emerald-300 text-sm font-bold');
+            add('🇰🇷 한국어 번역', r.korean, 'text-sky-300 text-sm');
+            add('📝 설명', r.notes);
+
+            const legend = cleanTable(r.table_in_image);
+            if (legend && Object.keys(legend).length) {
+                const btn = document.createElement('button');
+                btn.className = 'mt-1 px-3 py-1.5 bg-brand-600 hover:bg-brand-500 text-white rounded-lg';
+                btn.textContent = `사진 속 대조표 ${Object.keys(legend).length}개를 내 암호표로 쓰기`;
+                btn.addEventListener('click', () => {
+                    setTable(legend);
+                    showToast('사진 속 대조표를 적용했어요.', 'success');
+                    btn.remove();
+                });
+                content.appendChild(btn);
+            }
+            $('aiAssistantTitle').lastChild.textContent = ' 암호문 사진 해독 결과';
+            box.classList.remove('hidden');
+            box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        // ===== 키 없이 자동 추측 =====
+        function runAutoGuess() {
+            const input = $('inputText').value;
+            const letterCount = (input.match(/[A-Za-z]/g) || []).length;
+            if (letterCount < 4) {
+                showToast('영어 알파벳이 4글자 이상 있어야 추측할 수 있어요. (시저·아트바시는 영어 암호예요)', 'error');
+                return;
+            }
+            const top = guessShiftCiphers(input).slice(0, 3);
+            const content = $('aiAssistantContent');
+            content.replaceChildren();
+            const intro = document.createElement('div');
+            intro.className = 'text-slate-400';
+            intro.textContent = '영어에서 자주 나오는 글자·단어와 비교해서, 가장 그럴듯한 풀이 3개를 골랐어요. (키 없이 이 컴퓨터에서 계산)';
+            content.appendChild(intro);
+
+            top.forEach((c, i) => {
+                const wrap = document.createElement('div');
+                wrap.className = 'p-2 rounded-lg border ' + (i === 0 ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-slate-800');
+                const h = document.createElement('div');
+                h.className = 'font-bold ' + (i === 0 ? 'text-emerald-300' : 'text-slate-200');
+                h.textContent = `${i + 1}위 · ${c.label}`;
+                const p = document.createElement('div');
+                p.className = 'font-mono text-sm text-slate-100 mt-1';
+                p.textContent = c.plain.length > 300 ? c.plain.slice(0, 300) + ' …' : c.plain;
+                const btn = document.createElement('button');
+                btn.className = 'mt-2 px-2.5 py-1 bg-brand-600 hover:bg-brand-500 text-white rounded-lg';
+                btn.textContent = '이 암호표로 바꾸기';
+                btn.addEventListener('click', () => {
+                    setTable({ ...c.table }, { preset: c.preset });
+                    setMode('decrypt');
+                    showToast(`${c.label} 표로 바꿨어요.`, 'success');
+                });
+                wrap.append(h, p, btn);
+                content.appendChild(wrap);
+            });
+            $('aiAssistantTitle').lastChild.textContent = ' 자동 추측 결과 (키 없이)';
+            const box = $('aiAssistantBox');
+            box.classList.remove('hidden');
+            box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        // ===== AI 문맥 추론 =====
+        async function runAiSmartAnalysis() {
+            const input = $('inputText').value;
+            if (!input.trim()) { showToast('분석할 입력 문장이 없어요.', 'error'); return; }
+            if (!state.apiKey) { showToast('AI 문맥 추론은 Gemini 키가 필요해요. 키 없이는 "시저·아트바시 자동 추측"을 써 보세요.', 'error'); return; }
+            if (state.busy) { showToast('AI 가 아직 일하는 중이에요.', 'info'); return; }
+
+            const box = $('aiAssistantBox');
+            const content = $('aiAssistantContent');
+            const btn = $('aiAnalyzeBtn');
+            $('aiAssistantTitle').lastChild.textContent = ' AI 심층 해석 보고서';
+            box.classList.remove('hidden');
+            content.innerHTML = '<div class="flex items-center space-x-2 text-indigo-400 font-mono"><i class="fa-solid fa-spinner animate-spin"></i><span>Gemini AI 가 문맥과 언어 패턴을 분석하고 있어요...</span></div>';
+            state.busy = true;
+            btn.disabled = true;
+            btn.classList.add('opacity-60');
+
+            const system = `You are a cryptanalysis assistant. The user is ${state.mode === 'decrypt' ? 'decoding a cipher' : 'encoding plaintext'} with a custom lookup table.
+Lookup table (cipher symbol -> plaintext):
+${tableForPrompt()}
+
+Write a short, well-structured report in Korean (plain text, no markdown tables) with:
+1. 추론된 최종 평문 메시지
+2. 대조표에 없거나 손상된 기호를 어떻게 추론했는지
+3. 암호표 보정 제안 (추가하거나 고칠 짝이 있다면)`;
+            const user = `Input:\n${input}\n\n1:1 table result:\n${state.outputText}`;
+
+            try {
+                const text = await callGemini([{ text: user }], { system });
+                content.textContent = text;
+            } catch (err) {
+                content.replaceChildren();
+                const span = document.createElement('span');
+                span.className = 'text-rose-400';
+                span.textContent = '분석 실패: ' + err.message;
+                content.appendChild(span);
+            } finally {
+                state.busy = false;
+                btn.disabled = false;
+                btn.classList.remove('opacity-60');
+            }
+        }
+    </script>
+</body>
+</html>
