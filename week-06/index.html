@@ -120,6 +120,16 @@
   .offline .strong { font-weight: 700; }
   .offline .why { opacity: .8; font-size: .85rem; margin-top: 4px; }
   .offline .btn { margin-top: 8px; }
+  .keybox { color: var(--sub); font-size: .9rem; margin-top: 16px; }
+  .keybox summary { cursor: pointer; }
+  .keybox p { margin: 8px 0; }
+  .keyform { display: flex; flex-wrap: wrap; gap: 8px; }
+  .keyform input {
+    flex: 1 1 180px; min-width: 0; min-height: 40px; padding: 8px 12px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+  }
+  .keymsg { min-height: 1.5em; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -179,6 +189,20 @@
       <li>쇠고기</li><li>오징어</li><li>조개류</li><li>잣</li>
     </ol>
   </details>
+
+  <!-- 나이스 인증키: 파일에는 적지 않고, 이 기기에만 저장 -->
+  <details id="keyBox" class="keybox">
+    <summary>나이스 인증키 <span id="keyState"></span></summary>
+    <p>키가 없어도 급식은 나와요. 나이스 교육정보 개방 포털에서 받은 키가 있으면 넣어 주세요.
+       키는 이 기기에만 저장되고 다른 곳에는 올라가지 않아요.</p>
+    <form id="keyForm" class="keyform">
+      <label for="keyInput" class="sr-only">인증키</label>
+      <input id="keyInput" type="password" placeholder="인증키 붙여 넣기" autocomplete="off" spellcheck="false">
+      <button class="btn main" type="submit">저장</button>
+      <button class="btn" type="button" id="keyClear">지우기</button>
+    </form>
+    <p id="keyMsg" class="keymsg" role="status"></p>
+  </details>
 </main>
 
 <script>
@@ -214,9 +238,24 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch (e) {}
   }
 
+  /* ---------- 인증키 (이 기기에만) ---------- */
+  var KEY_STORE = "lunch-app-neis-key";
+  function loadKey() {
+    try { return (localStorage.getItem(KEY_STORE) || "").trim(); } catch (e) { return ""; }
+  }
+  function saveKey(k) {
+    try {
+      if (k) localStorage.setItem(KEY_STORE, k); else localStorage.removeItem(KEY_STORE);
+      return true;
+    } catch (e) { return false; }
+  }
+
   /* ---------- API 부르기: 실패하면 까닭을 담은 오류 ---------- */
   function callApi(service, params) {
-    var q = new URLSearchParams(Object.assign({ Type: "json", pIndex: "1", pSize: "100" }, params));
+    var base = { Type: "json", pIndex: "1", pSize: "100" };
+    var key = loadKey();
+    if (key) base.KEY = key;                            // 키가 없으면 키 없이 부른다
+    var q = new URLSearchParams(Object.assign(base, params));
     var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TIMEOUT_MS);
 
@@ -244,6 +283,10 @@
         }
         var r = json.RESULT || {};
         if (r.CODE === "INFO-200") return [];           // 해당 데이터 없음
+        if (r.CODE === "ERROR-290" || r.CODE === "ERROR-300" || r.CODE === "ERROR-310") {
+          throw new Error("인증키가 맞지 않아요. 맨 아래 '나이스 인증키' 칸에서 키를 다시 넣거나, 지우고 키 없이 써 보세요.");
+        }
+        if (r.CODE === "ERROR-337") throw new Error("오늘 부를 수 있는 횟수를 다 썼어요. 내일 다시 해 보세요.");
         throw new Error("나이스에서 이런 답이 왔어요: " + (r.MESSAGE || "알 수 없는 응답"));
       })
       .catch(function (err) { clearTimeout(timer); throw err; });
@@ -502,6 +545,34 @@
     ? { office: qs.get("office"), code: qs.get("school"), name: "" } : null;
   var start = fromUrl || loadSchool();
   if (start) loadMeal(start); else openSearch();
+
+  // 인증키 칸
+  function showKeyState() {
+    $("keyState").textContent = loadKey() ? "(저장됨)" : "(없음 · 키 없이 부르는 중)";
+  }
+  function reloadAfterKey() {
+    var s = fromUrl || loadSchool();
+    if (s && $("searchBox").classList.contains("hidden")) loadMeal(s);
+  }
+  $("keyForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var k = $("keyInput").value.trim();
+    if (!k) { $("keyMsg").textContent = "키를 붙여 넣은 뒤 저장을 눌러 주세요."; return; }
+    if (!/^[A-Za-z0-9]{10,64}$/.test(k)) { $("keyMsg").textContent = "키는 영어와 숫자로만 돼 있어요. 다시 확인해 주세요."; return; }
+    $("keyMsg").textContent = saveKey(k) ? "이 기기에 저장했어요. 이제 이 키로 불러와요."
+      : "이 브라우저에서는 저장할 수 없어요 (개인 정보 보호 모드일 수 있어요).";
+    $("keyInput").value = "";
+    showKeyState();
+    reloadAfterKey();
+  });
+  $("keyClear").addEventListener("click", function () {
+    saveKey("");
+    $("keyInput").value = "";
+    $("keyMsg").textContent = "키를 지웠어요. 이제 키 없이 불러와요.";
+    showKeyState();
+    reloadAfterKey();
+  });
+  showKeyState();
 
   // 인터넷이 다시 연결되면 저절로 새 급식을 받아 온다
   window.addEventListener("online", function () {

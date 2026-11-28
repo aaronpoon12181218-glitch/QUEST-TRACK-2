@@ -75,6 +75,34 @@ try {
   check("메뉴에 <br/>·괄호 번호가 없음", list.every((n) => !/[<>]|[(（]\s*\d+(\.\d+)*\s*[)）]/.test(n)));
   check("알레르기 번호가 작게 붙음", await b.evaluate("document.querySelectorAll('.menu .allergy').length > 0"));
 
+  /* 2-1. 인증키 칸 (확인용 가짜 키만 쓴다) */
+  const sent = [];
+  b.onEvent((m) => { if (m.method === "Network.requestWillBeSent" && m.params.request.url.includes("open.neis.go.kr")) sent.push(m.params.request.url); });
+  const keyOf = (u) => new URL(u).searchParams.get("KEY");
+  check("키가 없으면 키 없이 부름", await b.evaluate("!localStorage.getItem('lunch-app-neis-key')") &&
+    (await b.evaluate("document.getElementById('keyState').textContent")).includes("키 없이"));
+  sent.length = 0;
+  await b.goto(BASE + "?" + TEST + "&date=" + WEEKDAY, 500);
+  await b.waitFor("document.querySelector('.menu li')");
+  check("키 없을 때 요청에 KEY 가 없음", sent.length > 0 && sent.every((u) => keyOf(u) === null));
+
+  const FAKE = "checktoolfakekey000000000001";
+  sent.length = 0;
+  await b.evaluate(`(() => { const d = document.getElementById('keyBox'); d.open = true;
+    document.getElementById('keyInput').value = '${FAKE}';
+    document.getElementById('keyForm').requestSubmit(); })()`);
+  await b.waitFor("document.getElementById('mealBox').innerText.includes('인증키')");
+  check("키 칸에 넣으면 이 기기에 저장됨", (await b.evaluate("localStorage.getItem('lunch-app-neis-key')")) === FAKE);
+  check("저장한 키로 부름", sent.some((u) => keyOf(u) === FAKE));
+  check("키 칸은 저장 뒤 비워짐", (await b.evaluate("document.getElementById('keyInput').value")) === "");
+  check("틀린 키면 까닭을 보여 줌", (await text()).includes("인증키가 맞지 않아요"));
+
+  sent.length = 0;
+  await b.evaluate("document.getElementById('keyClear').click()");
+  await b.waitFor("document.querySelector('.menu li') && !document.querySelector('.offline')");
+  check("지우기를 누르면 키 없이 다시 불러옴", (await b.evaluate("localStorage.getItem('lunch-app-neis-key')")) === null &&
+    (await menus()).length === list.length && sent.every((u) => keyOf(u) === null));
+
   /* 3. 폰 화면 폭 */
   for (const w of [320, 360, 414]) {
     await b.send("Emulation.setDeviceMetricsOverride", { width: w, height: 760, deviceScaleFactor: 2, mobile: true });
