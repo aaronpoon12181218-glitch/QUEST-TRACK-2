@@ -186,6 +186,35 @@ try {
     if (!okTime) throw new Error("보낸 시각이 안 보임");
   });
 
+  await step("두 사람이 같은 순간 보내도 두 화면의 순서가 같고, 서버 시각 순서임", async () => {
+    const ROUNDS = 8;
+    for (let i = 1; i <= ROUNDS; i++) {
+      // 두 사람이 같은 순간에 보낸다
+      await Promise.all([a1.evaluate(say(`가람-${i}`)), b1.evaluate(say(`나래-${i}`))]);
+    }
+    const want = `document.querySelectorAll('#messages .msg').length >= ${2 + ROUNDS * 2}`;
+    await a1.waitFor(want, "A 화면에 모두 도착", 8000);
+    await b1.waitFor(want, "B 화면에 모두 도착", 8000);
+    await sleep(500);
+    const ORDER = `[...document.querySelectorAll('#messages .msg')].map(m => ({ key: m.dataset.key, at: Number(m.dataset.at), text: m.querySelector('.text').textContent }))`;
+    const oa = await a1.evaluate(ORDER);
+    const ob = await b1.evaluate(ORDER);
+    const ka = oa.map((m) => m.key).join(",");
+    const kb = ob.map((m) => m.key).join(",");
+    if (ka !== kb) {
+      throw new Error("두 화면 순서가 다름\n        A: " + oa.map((m) => m.text).join(" ") + "\n        B: " + ob.map((m) => m.text).join(" "));
+    }
+    for (let i = 1; i < oa.length; i++) {
+      const p = oa[i - 1], c = oa[i];
+      if (p.at > c.at || (p.at === c.at && p.key > c.key)) {
+        throw new Error(`서버 시각 순서가 아님: "${p.text}"(${p.at}) 다음에 "${c.text}"(${c.at})`);
+      }
+    }
+    const same = oa.filter((m, i) => i > 0 && m.at === oa[i - 1].at).length;
+    console.log(`        ${oa.length}개 메시지 순서 같음 · 서버 시각이 똑같은 쌍 ${same}개`);
+    console.log("        " + oa.slice(2).map((m) => m.text).join(" "));
+  });
+
   await step("투표 열기 → 두 화면에 투표가 뜸, 마감 단추는 연 사람에게만", async () => {
     await a1.evaluate(openPoll("점심 뭐 먹지?", ["짜장", "짬뽕", "볶음밥"]));
     await b1.waitFor(has(POLL, "점심뭐먹지?") + " && " + has(POLL, "볶음밥0표"), "B 가 투표를 봄", 5000);

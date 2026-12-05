@@ -248,6 +248,8 @@
     for (const m of list) {
       const div = document.createElement("div");
       div.className = "msg" + (m.uid === myUid ? " mine" : "");
+      div.dataset.at = m.at;   // 서버가 적은 보낸 시각 (확인 도구가 순서를 볼 때 씀)
+      div.dataset.key = m.key;
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = `${m.name} · ${timeText(m.at)}`;
