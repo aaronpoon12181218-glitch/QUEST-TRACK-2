@@ -219,7 +219,7 @@
       name.textContent = members[uid] + (uid === myUid ? " (나)" : "");
       const state = document.createElement("span");
       state.className = "state";
-      state.textContent = online.has(uid) ? "들어와 있음" : "나감";
+      state.textContent = online.has(uid) ? "들어와 있음" : "나가 있음";
       li.append(dot, name, state);
       ul.append(li);
     }

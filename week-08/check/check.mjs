@@ -254,18 +254,50 @@ try {
     await a2.waitFor(has(MESSAGES, "안녕 나래"), "지난 대화가 보임");
   });
 
-  await step("탭 두 개 중 하나만 닫으면 계속 들어와 있음", async () => {
+  // 하나만 닫은 뒤 5초 동안 0.1초마다 친구 화면을 본다. 한 번이라도 나가 있음이면 실패.
+  async function staysOnline(ms = 5000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (!(await b1.evaluate(has(PEOPLE, "가람들어와 있음")))) {
+        throw new Error("B 화면에서 가람이 나가 있음으로 바뀜");
+      }
+      await sleep(100);
+    }
+  }
+  async function goesAwayFast() {
+    const t = Date.now();
+    await b1.waitFor(has(PEOPLE, "가람나가 있음"), "B 가 A 나가 있음을 봄", 5000);
+    const ms = Date.now() - t;
+    console.log(`        나가 있음이 보이기까지 ${ms}ms`);
+    if (ms > 2000) throw new Error(`나가 있음이 ${ms}ms 뒤에야 보임 (2초 안이어야 함)`);
+  }
+
+  await step("[1회] 먼저 연 탭만 닫으면 계속 들어와 있음", async () => {
     await a1.close();
-    await sleep(3000);
-    const still = await b1.evaluate(has(PEOPLE, "가람들어와 있음"));
-    if (!still) throw new Error("B 화면에서 가람이 나간 것으로 보임");
+    await staysOnline();
   });
 
-  await step("남은 탭도 닫으면 곧바로 나감", async () => {
+  await step("[1회] 남은 탭도 닫으면 곧바로 나가 있음", async () => {
     await a2.close();
-    const t = Date.now();
-    await b1.waitFor(has(PEOPLE, "가람나감"), "B 가 A 나감을 봄", 5000);
-    console.log(`        나감이 보이기까지 ${Date.now() - t}ms`);
+    await goesAwayFast();
+  });
+
+  await step("[2회] 다시 탭 두 개로 들어옴", async () => {
+    a1 = await A.newTab(URL_);
+    await b1.waitFor(has(PEOPLE, "가람들어와 있음"), "B 가 A 돌아옴을 봄");
+    a2 = await A.newTab(URL_);
+    await a2.waitFor(has(PEOPLE, "가람 (나)들어와 있음"), "A 둘째 탭");
+    await sleep(500);
+  });
+
+  await step("[2회] 나중에 연 탭만 닫으면 계속 들어와 있음", async () => {
+    await a2.close();
+    await staysOnline();
+  });
+
+  await step("[2회] 남은 탭도 닫으면 곧바로 나가 있음", async () => {
+    await a1.close();
+    await goesAwayFast();
   });
 
   await step("돌아오면 다시 들어온 것으로 보임", async () => {
@@ -273,12 +305,12 @@ try {
     await b1.waitFor(has(PEOPLE, "가람들어와 있음"), "B 가 A 돌아옴을 봄");
   });
 
-  await step("다른 주소로 가면 곧바로 나감, 뒤로 가면 다시 들어옴", async () => {
+  await step("다른 주소로 가면 곧바로 나가 있음, 뒤로 가면 다시 들어옴", async () => {
     await a1.waitFor(has(PEOPLE, "나래들어와 있음"), "A 가 B 를 봄");
     await b1.goto("about:blank");
     let t = Date.now();
-    await a1.waitFor(has(PEOPLE, "나래나감"), "A 가 B 나감을 봄", 5000);
-    console.log(`        나감이 보이기까지 ${Date.now() - t}ms`);
+    await a1.waitFor(has(PEOPLE, "나래나가 있음"), "A 가 B 나가 있음을 봄", 5000);
+    console.log(`        나가 있음이 보이기까지 ${Date.now() - t}ms`);
     await b1.evaluate(`history.back(), true`);
     t = Date.now();
     await a1.waitFor(has(PEOPLE, "나래들어와 있음"), "A 가 B 돌아옴을 봄");
