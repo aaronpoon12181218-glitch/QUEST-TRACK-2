@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>실시간 채팅방</title>
+  <title>실시간 투표 채팅방</title>
   <style>
     :root {
       --bg: #f4f6fb; --card: #ffffff; --text: #1d2433; --muted: #6b7385;
@@ -66,14 +66,54 @@
     .msg .meta { font-size: 0.75rem; color: var(--muted); }
     .msg .text { white-space: pre-wrap; word-break: break-word; }
     .empty { color: var(--muted); font-size: 0.9rem; text-align: center; margin: auto; }
+
+    /* 투표 */
+    .poll-q { font-size: 1.15rem; font-weight: 700; margin-bottom: 2px; word-break: break-word; }
+    .poll-by { color: var(--muted); font-size: 0.85rem; margin-bottom: 10px; }
+    .opt {
+      display: block; width: 100%; text-align: left; margin-bottom: 8px; padding: 10px 12px;
+      background: var(--bg); color: var(--text); border: 1px solid var(--line); font-weight: 500;
+    }
+    .opt:disabled { opacity: 1; }
+    .opt.mine { border-color: var(--accent); border-width: 2px; }
+    .opt.top { border-color: var(--on); border-width: 2px; }
+    .opt-head { display: flex; justify-content: space-between; gap: 8px; }
+    .opt-label { word-break: break-word; }
+    .opt-count { flex: none; font-variant-numeric: tabular-nums; color: var(--muted); }
+    .bar { height: 10px; border-radius: 5px; background: var(--line); margin-top: 6px; overflow: hidden; }
+    .bar > span { display: block; height: 100%; background: var(--accent); width: 0; transition: width 0.3s; }
+    .opt.top .bar > span { background: var(--on); }
+    .poll-help { color: var(--muted); font-size: 0.85rem; margin: 2px 0 10px; }
+    .winner {
+      text-align: center; padding: 14px; border-radius: 10px; margin-bottom: 12px;
+      background: var(--mine);
+    }
+    .winner .label { color: var(--muted); font-size: 0.9rem; }
+    .winner .big { font-size: 2rem; font-weight: 800; line-height: 1.25; word-break: break-word; }
+    #close-btn { width: 100%; margin-top: 2px; }
+    #poll-form { display: flex; flex-direction: column; gap: 8px; }
+    #poll-form h3 { font-size: 0.95rem; margin: 0; }
+    #poll-view + #poll-form { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+    #poll-view.hidden + #poll-form { border-top: 0; padding-top: 0; margin-top: 0; }
+    #poll-form input { flex: none; }
+
+    /* 넓은 화면: 투표와 대화를 나란히 */
+    .room-grid { display: block; }
+    @media (min-width: 860px) {
+      main { max-width: 1040px; }
+      .room-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+      .room-grid > .card { margin-bottom: 0; }
+      .top-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    }
   </style>
 </head>
 <body>
 <main>
-  <h1>실시간 채팅방</h1>
+  <h1>실시간 투표 채팅방</h1>
   <div class="status" id="status">로그인하는 중…</div>
   <div class="error hidden" id="error" role="alert"></div>
 
+  <div class="top-row">
   <!-- ① 방 만들기 -->
   <section class="card">
     <h2>① 방 만들기</h2>
@@ -91,11 +131,38 @@
       <button id="join-btn" type="submit" disabled>들어가기</button>
     </form>
   </section>
+  </div>
 
   <!-- ③ 방에 있는 사람들 -->
   <section class="card hidden" id="people-card">
     <h2 id="room-title">③ 방에 있는 사람들</h2>
     <ul class="people" id="people"></ul>
+  </section>
+
+  <div class="room-grid">
+  <!-- 투표 (그 방의 state 칸) -->
+  <section class="card hidden" id="poll-card">
+    <h2>투표</h2>
+    <div id="poll-view" class="hidden">
+      <div class="poll-q" id="poll-q"></div>
+      <div class="poll-by" id="poll-by"></div>
+      <div class="winner hidden" id="poll-winner">
+        <div class="label" id="poll-winner-label">가장 많이 받은 보기</div>
+        <div class="big" id="poll-winner-text"></div>
+      </div>
+      <div class="poll-help" id="poll-help"></div>
+      <div id="poll-options"></div>
+      <button id="close-btn" class="hidden" type="button">마감</button>
+    </div>
+    <form id="poll-form">
+      <h3>새 투표 열기</h3>
+      <input id="poll-question" maxlength="60" placeholder="질문 (60자까지)" autocomplete="off" aria-label="질문">
+      <input class="poll-opt" maxlength="30" placeholder="보기 1" autocomplete="off" aria-label="보기 1">
+      <input class="poll-opt" maxlength="30" placeholder="보기 2" autocomplete="off" aria-label="보기 2">
+      <input class="poll-opt" maxlength="30" placeholder="보기 3 (없어도 돼요)" autocomplete="off" aria-label="보기 3">
+      <input class="poll-opt" maxlength="30" placeholder="보기 4 (없어도 돼요)" autocomplete="off" aria-label="보기 4">
+      <button id="poll-open-btn" type="submit">투표 열기</button>
+    </form>
   </section>
 
   <!-- ④ 대화 -->
@@ -107,6 +174,7 @@
       <button id="send-btn" type="submit">보내기</button>
     </form>
   </section>
+  </div>
 </main>
 
 <script type="module">
@@ -192,6 +260,130 @@
     if (nearBottom || list[list.length - 1].uid === myUid) box.scrollTop = box.scrollHeight;
   }
 
+  // ---------- 투표 그리기 ----------
+  let poll = null; // 서버가 받아 준 지금 투표
+
+  function drawPoll() {
+    const view = $("poll-view");
+    const form = $("poll-form");
+    if (!poll) {
+      view.classList.add("hidden");
+      form.classList.remove("hidden");
+      return;
+    }
+    view.classList.remove("hidden");
+    form.classList.toggle("hidden", !poll.closed); // 진행 중이면 새 투표 칸을 숨긴다
+
+    $("poll-q").textContent = poll.question;
+    const opener = poll.by === myUid ? "내가" : `${members[poll.by] || poll.byName || "누군가"} 님이`;
+    $("poll-by").textContent = `${opener} 연 투표 · ${poll.closed ? "마감됨" : "진행 중"}`;
+
+    const total = poll.counts.reduce((a, b) => a + b, 0);
+    const max = Math.max(...poll.counts);
+    const myChoice = poll.votes[myUid];
+    const voted = myChoice != null;
+
+    // 마감되면 가장 많이 받은 보기를 크게
+    const winner = $("poll-winner");
+    if (poll.closed) {
+      winner.classList.remove("hidden");
+      const tops = poll.options.filter((_, i) => total > 0 && poll.counts[i] === max);
+      if (tops.length === 0) {
+        $("poll-winner-label").textContent = "마감";
+        $("poll-winner-text").textContent = "아무도 투표하지 않았어요";
+      } else {
+        $("poll-winner-label").textContent = tops.length > 1 ? `공동 1등 · ${max}표` : `가장 많이 받은 보기 · ${max}표`;
+        $("poll-winner-text").textContent = tops.join(" · ");
+      }
+    } else {
+      winner.classList.add("hidden");
+    }
+
+    $("poll-help").textContent = poll.closed
+      ? `모두 ${total}표`
+      : voted ? `내 표: ${poll.options[myChoice]} · 모두 ${total}표`
+              : `보기를 눌러 투표하세요 (한 사람 한 표) · 모두 ${total}표`;
+
+    const box = $("poll-options");
+    box.replaceChildren();
+    poll.options.forEach((label, i) => {
+      const count = poll.counts[i];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "opt"
+        + (myChoice === i ? " mine" : "")
+        + (poll.closed && total > 0 && count === max ? " top" : "");
+      btn.disabled = poll.closed || voted;
+      const head = document.createElement("div");
+      head.className = "opt-head";
+      const l = document.createElement("span");
+      l.className = "opt-label";
+      l.textContent = (myChoice === i ? "✓ " : "") + label;
+      const c = document.createElement("span");
+      c.className = "opt-count";
+      c.textContent = `${count}표`;
+      head.append(l, c);
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      const fill = document.createElement("span");
+      fill.style.width = total ? `${(count / total) * 100}%` : "0";
+      bar.append(fill);
+      btn.append(head, bar);
+      btn.addEventListener("click", () => doVote(poll.id, i));
+      box.append(btn);
+    });
+
+    $("close-btn").classList.toggle("hidden", poll.closed || poll.by !== myUid);
+  }
+
+  async function doVote(pollId, choice) {
+    clearError();
+    document.querySelectorAll("#poll-options .opt").forEach((b) => { b.disabled = true; });
+    try {
+      await room.vote(pollId, choice);
+    } catch (e) {
+      showError("투표하지 못했어요: " + rt.errorText(e));
+      drawPoll();
+    }
+  }
+
+  $("close-btn").addEventListener("click", async () => {
+    if (!room || !poll) return;
+    clearError();
+    $("close-btn").disabled = true;
+    try {
+      await room.closePoll(poll.id);
+    } catch (e) {
+      showError("마감하지 못했어요: " + rt.errorText(e));
+    } finally {
+      $("close-btn").disabled = false;
+    }
+  });
+
+  $("poll-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!room) return;
+    clearError();
+    const question = $("poll-question").value.trim();
+    const options = [...document.querySelectorAll(".poll-opt")]
+      .map((i) => i.value.trim()).filter((v) => v.length > 0);
+    if (question.length < 1) return showError("질문을 적어 주세요.");
+    if (options.length < 2) return showError("보기를 2개 이상 적어 주세요.");
+    if (new Set(options).size !== options.length) return showError("같은 보기가 두 번 있어요.");
+    const name = members[myUid];
+    if (!name) return showError("아직 내 별명을 서버에서 받지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    $("poll-open-btn").disabled = true;
+    try {
+      await room.openPoll(name, question, options);
+      $("poll-question").value = "";
+      document.querySelectorAll(".poll-opt").forEach((i) => { i.value = ""; });
+    } catch (e) {
+      showError("투표를 열지 못했어요: " + rt.errorText(e));
+    } finally {
+      $("poll-open-btn").disabled = false;
+    }
+  });
+
   // ---------- 방 안으로 ----------
   function openRoom(code) {
     if (room) room.leave();
@@ -203,9 +395,13 @@
     $("room-title").textContent = `③ 방 ${code} 에 있는 사람들`;
     $("people-card").classList.remove("hidden");
     $("chat-card").classList.remove("hidden");
+    $("poll-card").classList.remove("hidden");
+    poll = null;
+    drawPoll();
     save(SAVE_ROOM, code);
     room = rt.enterRoom(code, {
-      onMembers(m) { members = m; drawPeople(); },
+      onMembers(m) { members = m; drawPeople(); if (poll) drawPoll(); },
+      onPoll(p) { poll = p; drawPoll(); },
       onOnline(s) { online = s; drawPeople(); },
       onMessages(list) { drawMessages(list); },
       onError(text) { showError(text); },

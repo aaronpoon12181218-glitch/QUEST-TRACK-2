@@ -8,7 +8,7 @@ import {
 import {
   getDatabase, ref, get, set, push, remove, query, limitToLast,
   onValue, onChildAdded, onChildChanged, onChildRemoved,
-  onDisconnect, serverTimestamp, goOffline, goOnline,
+  onDisconnect, serverTimestamp, goOffline, goOnline, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 // 선생님이 우리 반에 만들어 준 Firebase 프로젝트 (공개해도 되는 이름표)
@@ -42,6 +42,10 @@ export function errorText(err) {
   const msg = (err && err.message) || String(err);
   if (/PERMISSION_DENIED|permission[_ -]denied/i.test(code + msg)) {
     return "서버가 허락하지 않았어요 (보안 규칙에 맞지 않음).";
+  }
+  if (code === "poll" || code === "no-room") return msg;
+  if (/maxretry/i.test(code + msg)) {
+    return "동시에 누른 사람이 많아 서버에 넣지 못했어요. 한 번 더 눌러 주세요.";
   }
   if (code === "auth/operation-not-allowed" || code === "auth/admin-restricted-operation") {
     return "익명 로그인이 꺼져 있어요. 선생님께 Firebase 익명 로그인을 켜 달라고 말해 주세요.";
@@ -132,8 +136,35 @@ export async function myNameIn(code) {
   }
 }
 
-// ③ ④ 방 안: 사람들, 들어와 있는지, 대화를 듣는다.
-// handlers: { onMembers(map), onOnline(set), onMessages(list), onError(text) }
+// ---------- 투표 값 다듬기 ----------
+// state/poll = { id, question, options:[..], by(uid), byName, closed, votes:{ uid: 보기 번호 } }
+function cleanPoll(v) {
+  if (!v || typeof v !== "object" || typeof v.id !== "string") return null;
+  const options = Array.isArray(v.options) ? v.options : Object.values(v.options || {});
+  if (typeof v.question !== "string" || options.length < 2 || options.length > 4) return null;
+  const counts = options.map(() => 0);
+  const votes = {};
+  for (const [uid, choice] of Object.entries(v.votes || {})) {
+    if (Number.isInteger(choice) && choice >= 0 && choice < options.length) {
+      votes[uid] = choice;
+      counts[choice]++;
+    }
+  }
+  return {
+    id: v.id, question: v.question, options: options.map(String),
+    by: v.by, byName: typeof v.byName === "string" ? v.byName : "",
+    closed: v.closed === true, votes, counts,
+  };
+}
+
+function stopWith(message) {
+  const err = new Error(message);
+  err.code = "poll";
+  return err;
+}
+
+// ③ ④ 방 안: 사람들, 들어와 있는지, 대화, 투표를 듣는다.
+// handlers: { onMembers(map), onOnline(set), onMessages(list), onPoll(poll|null), onError(text) }
 // 돌려주는 함수를 부르면 방에서 나간다.
 export function enterRoom(code, handlers) {
   const roomPath = `${ROOMS}/${code}`;
@@ -236,6 +267,53 @@ export function enterRoom(code, handlers) {
     }
   }
 
+  // --- 투표 (그 방의 state 칸) ---
+  // 모든 투표 쓰기는 트랜잭션으로 하고 applyLocally:false 로 둔다.
+  // → 서버가 받아 준 뒤에야 onValue 가 불려 화면이 바뀐다.
+  const pollRef = ref(db, `${roomPath}/state/poll`);
+  stops.push(onValue(pollRef, (s) => handlers.onPoll(cleanPoll(s.val())), fail));
+
+  const NO_LOCAL = { applyLocally: false };
+
+  async function openPoll(name, question, options) {
+    const id = push(pollRef).key; // 투표 번호만 만든다 (서버에 쓰지 않음)
+    const r = await runTransaction(pollRef, (cur) => {
+      if (cur && cur.closed !== true) return; // 진행 중인 투표가 있으면 그만
+      return { id, question, options, by: myUid, byName: name, closed: false };
+    }, NO_LOCAL);
+    if (!r.committed) throw stopWith("이미 진행 중인 투표가 있어요. 그 투표가 마감된 뒤에 새 투표를 열 수 있어요.");
+  }
+
+  async function vote(pollId, choice) {
+    const r = await runTransaction(pollRef, (cur) => {
+      if (!cur || cur.id !== pollId || cur.closed === true) return;
+      if (cur.votes && cur.votes[myUid] != null) return; // 한 사람 한 표
+      cur.votes = { ...(cur.votes || {}), [myUid]: choice };
+      return cur;
+    }, NO_LOCAL);
+    if (!r.committed) {
+      const now = r.snapshot.val();
+      if (!now || now.id !== pollId) throw stopWith("그 투표는 이제 없어요. 새 투표를 확인해 주세요.");
+      if (now.closed === true) throw stopWith("이미 마감된 투표예요.");
+      throw stopWith("이미 투표했어요. 한 사람이 한 표만 누를 수 있어요.");
+    }
+  }
+
+  async function closePoll(pollId) {
+    const r = await runTransaction(pollRef, (cur) => {
+      if (!cur || cur.id !== pollId || cur.closed === true) return;
+      if (cur.by !== myUid) return; // 연 사람만 마감
+      cur.closed = true;
+      return cur;
+    }, NO_LOCAL);
+    if (!r.committed) {
+      const now = r.snapshot.val();
+      if (!now || now.id !== pollId) throw stopWith("그 투표는 이제 없어요.");
+      if (now.closed === true) throw stopWith("이미 마감된 투표예요.");
+      throw stopWith("투표를 연 사람만 마감할 수 있어요.");
+    }
+  }
+
   function leave() {
     stops.forEach((stop) => stop());
     window.removeEventListener("pagehide", onPageHide);
@@ -245,5 +323,5 @@ export function enterRoom(code, handlers) {
     remove(tabRef).catch(() => {});
   }
 
-  return { send, leave, myUid };
+  return { send, openPoll, vote, closePoll, leave, myUid };
 }

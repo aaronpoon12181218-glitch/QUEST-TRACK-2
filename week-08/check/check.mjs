@@ -109,6 +109,15 @@ const join2 = (code, name) => `(() => {
   document.getElementById('code-input').value = ${JSON.stringify(code)};
   document.getElementById('name-input').value = ${JSON.stringify(name)};
   document.getElementById('join-form').requestSubmit(); return true; })()`;
+const POLL = `(document.getElementById('poll-view').classList.contains('hidden') ? '' : document.getElementById('poll-view').innerText.replace(/\\s+/g, ''))`;
+const WINNER = `(document.getElementById('poll-winner').classList.contains('hidden') ? '' : document.getElementById('poll-winner').textContent)`;
+const CLOSE_SHOWN = `!document.getElementById('close-btn').classList.contains('hidden')`;
+const clickOpt = (i) => `(document.querySelectorAll('#poll-options .opt')[${i}].click(), true)`;
+const openPoll = (q, opts) => `(() => {
+  document.getElementById('poll-question').value = ${JSON.stringify(q)};
+  const ins = document.querySelectorAll('.poll-opt');
+  ins.forEach((el, i) => { el.value = ${JSON.stringify(opts)}[i] || ''; });
+  document.getElementById('poll-form').requestSubmit(); return true; })()`;
 const say = (text) => `(() => {
   document.getElementById('text-input').value = ${JSON.stringify(text)};
   document.getElementById('send-form').requestSubmit(); return true; })()`;
@@ -175,6 +184,66 @@ try {
     await a1.waitFor(has(MESSAGES, "나래 · ") + " && " + has(MESSAGES, "반가워 가람"), "A 가 답장을 봄", 5000);
     const okTime = await b1.evaluate(`/\\d{1,2}:\\d{2}/.test(${MESSAGES})`);
     if (!okTime) throw new Error("보낸 시각이 안 보임");
+  });
+
+  await step("투표 열기 → 두 화면에 투표가 뜸, 마감 단추는 연 사람에게만", async () => {
+    await a1.evaluate(openPoll("점심 뭐 먹지?", ["짜장", "짬뽕", "볶음밥"]));
+    await b1.waitFor(has(POLL, "점심뭐먹지?") + " && " + has(POLL, "볶음밥0표"), "B 가 투표를 봄", 5000);
+    await a1.waitFor(has(POLL, "내가연투표"), "A 가 투표를 봄", 5000);
+    if (!(await a1.evaluate(CLOSE_SHOWN))) throw new Error("A 에게 마감 단추가 없음");
+    if (await b1.evaluate(CLOSE_SHOWN)) throw new Error("B 에게도 마감 단추가 보임");
+  });
+
+  await step("누르면 두 화면의 표 수·막대가 곧바로 바뀜", async () => {
+    await a1.evaluate(clickOpt(0));
+    let t = Date.now();
+    await b1.waitFor(has(POLL, "짜장1표"), "B 화면에 짜장 1표", 5000);
+    console.log(`        B 화면에 뜨기까지 ${Date.now() - t}ms`);
+    await b1.evaluate(clickOpt(1));
+    t = Date.now();
+    await a1.waitFor(has(POLL, "짬뽕1표") + " && " + has(POLL, "모두2표"), "A 화면에 짬뽕 1표", 5000);
+    console.log(`        A 화면에 뜨기까지 ${Date.now() - t}ms`);
+    const width = await a1.evaluate(`document.querySelector('#poll-options .opt .bar > span').style.width`);
+    if (width !== "50%") throw new Error(`짜장 막대 길이가 ${width} (50% 여야 함)`);
+  });
+
+  await step("한 사람 한 표: 두 번째 표는 막히고 오류 글", async () => {
+    if (!(await b1.evaluate(`[...document.querySelectorAll('#poll-options .opt')].every(b => b.disabled)`))) {
+      throw new Error("투표한 뒤에도 단추가 눌림");
+    }
+    await b1.evaluate(`(() => { const b = document.querySelectorAll('#poll-options .opt')[2]; b.disabled = false; b.click(); return true; })()`);
+    await b1.waitFor(has(ERROR, "이미 투표했어요"), "오류 글", 5000);
+    await sleep(500);
+    if (!(await a1.evaluate(has(POLL, "볶음밥0표")))) throw new Error("두 번째 표가 들어감");
+  });
+
+  await step("진행 중에는 새 투표를 열 수 없음", async () => {
+    await b1.evaluate(openPoll("다른 질문", ["가", "나"]));
+    await b1.waitFor(has(ERROR, "이미 진행 중인 투표"), "오류 글", 5000);
+  });
+
+  await step("연 사람이 마감 → 가장 많이 받은 보기가 크게 (같으면 공동 1등)", async () => {
+    await a1.evaluate(`document.getElementById('close-btn').click(), true`);
+    await b1.waitFor(has(WINNER, "공동 1등") + " && " + has(WINNER, "짜장 · 짬뽕"), "B 화면에 공동 1등", 5000);
+    await a1.waitFor(has(WINNER, "짜장 · 짬뽕"), "A 화면에 공동 1등", 5000);
+  });
+
+  await step("마감 뒤 다른 사람이 새 투표를 열고 마감 → 1등이 크게", async () => {
+    await b1.evaluate(openPoll("오늘 축구 할까?", ["좋아", "싫어"]));
+    await a1.waitFor(has(POLL, "오늘축구할까?") + " && " + has(POLL, "나래님이연투표"), "A 가 새 투표를 봄", 5000);
+    await a1.evaluate(clickOpt(0));
+    await b1.waitFor(has(POLL, "좋아1표"), "B 화면 1표", 5000);
+    await b1.evaluate(clickOpt(0));
+    await a1.waitFor(has(POLL, "좋아2표"), "A 화면 2표", 5000);
+    await b1.evaluate(`document.getElementById('close-btn').click(), true`);
+    await a1.waitFor(`document.getElementById('poll-winner-text').textContent === '좋아'`, "A 화면에 1등 '좋아'", 5000);
+    const big = await a1.evaluate(`parseFloat(getComputedStyle(document.getElementById('poll-winner-text')).fontSize)`);
+    if (big < 28) throw new Error(`1등 글씨가 작음 (${big}px)`);
+  });
+
+  await step("투표 중에도 대화가 됨", async () => {
+    await b1.evaluate(say("축구 가자"));
+    await a1.waitFor(has(MESSAGES, "축구 가자"), "A 가 메시지를 봄", 5000);
   });
 
   await step("같은 브라우저로 다시 열면 같은 사람·같은 방", async () => {
