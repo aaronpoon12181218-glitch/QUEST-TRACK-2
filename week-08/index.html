@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>실시간 채팅방</title>
+  <style>
+    :root {
+      --bg: #f4f6fb; --card: #ffffff; --text: #1d2433; --muted: #6b7385;
+      --line: #dfe3ec; --accent: #3b6cf6; --accent-text: #ffffff;
+      --mine: #e3ebff; --other: #f1f3f7; --on: #22a55a; --off: #b4b9c4;
+      --err-bg: #fdecec; --err-text: #b42318;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #12151c; --card: #1b2029; --text: #e6e9f0; --muted: #9aa3b5;
+        --line: #2c3340; --accent: #6b8cff; --accent-text: #0d1020;
+        --mine: #26345a; --other: #242a35; --on: #3ccf7a; --off: #59606e;
+        --err-bg: #3a1d1d; --err-text: #ffb4ab;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif;
+      line-height: 1.5;
+    }
+    main { max-width: 640px; margin: 0 auto; padding: 16px; }
+    h1 { font-size: 1.4rem; margin: 4px 0 2px; }
+    h2 { font-size: 1rem; margin: 0 0 10px; }
+    .status { color: var(--muted); font-size: 0.85rem; margin-bottom: 12px; }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+      padding: 14px; margin-bottom: 12px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    input {
+      flex: 1 1 120px; min-width: 0; padding: 10px; font-size: 1rem;
+      border: 1px solid var(--line); border-radius: 8px;
+      background: var(--bg); color: var(--text);
+    }
+    #code-input { text-transform: uppercase; letter-spacing: 0.2em; flex: 0 1 120px; }
+    button {
+      padding: 10px 16px; font-size: 1rem; border: 0; border-radius: 8px;
+      background: var(--accent); color: var(--accent-text); cursor: pointer; font-weight: 600;
+    }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .new-code { margin-top: 10px; font-size: 0.95rem; }
+    .new-code b { font-size: 1.6rem; letter-spacing: 0.2em; }
+    .error {
+      background: var(--err-bg); color: var(--err-text); border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 12px; white-space: pre-wrap;
+    }
+    .hidden { display: none !important; }
+    ul.people { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+    ul.people li { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--off); flex: none; }
+    .dot.on { background: var(--on); }
+    .state { color: var(--muted); font-size: 0.85rem; }
+    #messages {
+      height: 50vh; min-height: 240px; overflow-y: auto; padding: 4px;
+      display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;
+    }
+    .msg { max-width: 85%; padding: 8px 10px; border-radius: 10px; background: var(--other); align-self: flex-start; }
+    .msg.mine { background: var(--mine); align-self: flex-end; }
+    .msg .meta { font-size: 0.75rem; color: var(--muted); }
+    .msg .text { white-space: pre-wrap; word-break: break-word; }
+    .empty { color: var(--muted); font-size: 0.9rem; text-align: center; margin: auto; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>실시간 채팅방</h1>
+  <div class="status" id="status">로그인하는 중…</div>
+  <div class="error hidden" id="error" role="alert"></div>
+
+  <!-- ① 방 만들기 -->
+  <section class="card">
+    <h2>① 방 만들기</h2>
+    <button id="create-btn" disabled>방 만들기</button>
+    <div class="new-code hidden" id="new-code">새 방 코드: <b id="new-code-text"></b><br>
+      친구에게 이 코드를 알려 주세요.</div>
+  </section>
+
+  <!-- ② 들어가기 -->
+  <section class="card">
+    <h2>② 방 들어가기</h2>
+    <form class="row" id="join-form">
+      <input id="code-input" maxlength="4" placeholder="방 코드" autocomplete="off" aria-label="방 코드">
+      <input id="name-input" maxlength="10" placeholder="별명 (1~10자)" autocomplete="off" aria-label="별명">
+      <button id="join-btn" type="submit" disabled>들어가기</button>
+    </form>
+  </section>
+
+  <!-- ③ 방에 있는 사람들 -->
+  <section class="card hidden" id="people-card">
+    <h2 id="room-title">③ 방에 있는 사람들</h2>
+    <ul class="people" id="people"></ul>
+  </section>
+
+  <!-- ④ 대화 -->
+  <section class="card hidden" id="chat-card">
+    <h2>④ 대화</h2>
+    <div id="messages"><div class="empty">아직 대화가 없어요.</div></div>
+    <form class="row" id="send-form">
+      <input id="text-input" maxlength="200" placeholder="할 말 (200자까지)" autocomplete="off" aria-label="할 말">
+      <button id="send-btn" type="submit">보내기</button>
+    </form>
+  </section>
+</main>
+
+<script type="module">
+  import * as rt from "./realtime.js";
+
+  const $ = (id) => document.getElementById(id);
+  const SAVE_ROOM = "week08.room";
+  const SAVE_NAME = "week08.name";
+
+  let room = null;       // enterRoom 이 돌려준 것
+  let roomCode = null;
+  let myUid = null;
+  let members = {};      // uid → 별명 (서버 값)
+  let online = new Set();// 들어와 있는 uid (서버 값)
+
+  function showError(text) {
+    $("error").textContent = text;
+    $("error").classList.remove("hidden");
+  }
+  function clearError() {
+    $("error").classList.add("hidden");
+    $("error").textContent = "";
+  }
+  function save(key, value) {
+    try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch {}
+  }
+  function load(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+
+  // ---------- ③ 사람들 그리기 ----------
+  function drawPeople() {
+    const ul = $("people");
+    ul.replaceChildren();
+    const uids = Object.keys(members).sort((a, b) =>
+      (online.has(b) - online.has(a)) || members[a].localeCompare(members[b], "ko"));
+    for (const uid of uids) {
+      const li = document.createElement("li");
+      const dot = document.createElement("span");
+      dot.className = "dot" + (online.has(uid) ? " on" : "");
+      const name = document.createElement("span");
+      name.textContent = members[uid] + (uid === myUid ? " (나)" : "");
+      const state = document.createElement("span");
+      state.className = "state";
+      state.textContent = online.has(uid) ? "들어와 있음" : "나감";
+      li.append(dot, name, state);
+      ul.append(li);
+    }
+  }
+
+  // ---------- ④ 대화 그리기 ----------
+  function timeText(ms) {
+    const d = new Date(ms);
+    const now = new Date();
+    const hm = d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === now.toDateString()) return hm;
+    return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  }
+
+  function drawMessages(list) {
+    const box = $("messages");
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    box.replaceChildren();
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "아직 대화가 없어요.";
+      box.append(empty);
+      return;
+    }
+    for (const m of list) {
+      const div = document.createElement("div");
+      div.className = "msg" + (m.uid === myUid ? " mine" : "");
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = `${m.name} · ${timeText(m.at)}`;
+      const text = document.createElement("div");
+      text.className = "text";
+      text.textContent = m.text;
+      div.append(meta, text);
+      box.append(div);
+    }
+    if (nearBottom || list[list.length - 1].uid === myUid) box.scrollTop = box.scrollHeight;
+  }
+
+  // ---------- 방 안으로 ----------
+  function openRoom(code) {
+    if (room) room.leave();
+    roomCode = code;
+    members = {};
+    online = new Set();
+    drawPeople();
+    drawMessages([]);
+    $("room-title").textContent = `③ 방 ${code} 에 있는 사람들`;
+    $("people-card").classList.remove("hidden");
+    $("chat-card").classList.remove("hidden");
+    save(SAVE_ROOM, code);
+    room = rt.enterRoom(code, {
+      onMembers(m) { members = m; drawPeople(); },
+      onOnline(s) { online = s; drawPeople(); },
+      onMessages(list) { drawMessages(list); },
+      onError(text) { showError(text); },
+    });
+  }
+
+  // ---------- ① 방 만들기 ----------
+  $("create-btn").addEventListener("click", async () => {
+    clearError();
+    $("create-btn").disabled = true;
+    try {
+      const code = await rt.createRoom();
+      $("new-code-text").textContent = code;
+      $("new-code").classList.remove("hidden");
+      $("code-input").value = code;
+      $("name-input").focus();
+    } catch (e) {
+      showError("방을 만들지 못했어요: " + rt.errorText(e));
+    } finally {
+      $("create-btn").disabled = false;
+    }
+  });
+
+  // ---------- ② 들어가기 ----------
+  $("join-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    clearError();
+    const code = rt.normalizeCode($("code-input").value);
+    const name = $("name-input").value.trim();
+    if (!rt.isValidCode(code)) return showError("방 코드는 영어 대문자와 숫자 네 글자예요.");
+    if (name.length < 1 || name.length > 10) return showError("별명은 1~10자로 적어 주세요.");
+    $("join-btn").disabled = true;
+    try {
+      await rt.joinRoom(code, name);
+      save(SAVE_NAME, name);
+      $("code-input").value = code;
+      openRoom(code);
+      $("text-input").focus();
+    } catch (e) {
+      showError("방에 들어가지 못했어요: " + rt.errorText(e));
+    } finally {
+      $("join-btn").disabled = false;
+    }
+  });
+
+  // ---------- ④ 보내기 ----------
+  $("send-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!room) return;
+    const text = $("text-input").value.trim();
+    if (text.length < 1) return;
+    if (text.length > 200) return showError("한 번에 200자까지 보낼 수 있어요.");
+    const name = members[myUid];
+    if (!name) return showError("아직 내 별명을 서버에서 받지 못했어요. 잠시 뒤 다시 보내 주세요.");
+    clearError();
+    $("text-input").value = "";
+    try {
+      await room.send(name, text);
+    } catch (e) {
+      if (!$("text-input").value) $("text-input").value = text;
+      showError("보내지 못했어요: " + rt.errorText(e));
+    }
+  });
+
+  $("code-input").addEventListener("input", (ev) => {
+    ev.target.value = rt.normalizeCode(ev.target.value).replace(/[^A-Z0-9]/g, "");
+  });
+
+  // ---------- 시작: 저절로 익명 로그인 ----------
+  (async () => {
+    const savedName = load(SAVE_NAME);
+    if (savedName) $("name-input").value = savedName;
+    try {
+      myUid = await rt.signIn();
+    } catch (e) {
+      $("status").textContent = "로그인하지 못했어요.";
+      showError("로그인하지 못했어요: " + rt.errorText(e));
+      return;
+    }
+    $("create-btn").disabled = false;
+    $("join-btn").disabled = false;
+
+    rt.watchConnection((connected) => {
+      $("status").textContent = connected
+        ? "서버에 연결됨"
+        : "서버와 연결이 끊겼어요. 다시 연결하는 중…";
+    });
+
+    // 같은 브라우저로 돌아오면, 들어가 있던 방에 다시 들어간다.
+    const savedRoom = load(SAVE_ROOM);
+    if (savedRoom && rt.isValidCode(savedRoom)) {
+      const name = await rt.myNameIn(savedRoom);
+      if (name) {
+        $("code-input").value = savedRoom;
+        $("name-input").value = name;
+        openRoom(savedRoom);
+      } else {
+        save(SAVE_ROOM, null);
+      }
+    }
+  })();
+</script>
+</body>
+</html>
