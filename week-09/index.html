@@ -95,6 +95,14 @@
     #again-btn { font-size: 1.2rem; padding: 12px 36px; border-radius: 12px; }
     #again-status { color: var(--muted); font-size: 0.9rem; margin-top: 6px; }
     #role { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
+    /* 친구가 나갔을 때 */
+    #wait {
+      margin: 0 auto 12px; padding: 10px 14px; border-radius: 10px; max-width: 440px;
+      background: var(--err-bg); color: var(--err-text);
+    }
+    #wait-sec { font-size: 2.4rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; }
+    #board.paused { opacity: 0.55; }
+    #home-btn { font-size: 1.2rem; padding: 12px 36px; border-radius: 12px; margin-top: 14px; }
 
     @media (min-width: 860px) {
       .top-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -140,18 +148,23 @@
     <div class="score" id="score"></div>
     <div id="message" aria-live="polite">불러오는 중…</div>
     <div id="sub"></div>
+    <div id="wait" class="hidden" aria-live="polite">
+      <div id="wait-sec"></div>
+      <div id="wait-text"></div>
+    </div>
     <div id="board" role="grid" aria-label="네 개 잇기 판"></div>
     <div id="again-box" class="hidden">
       <button id="again-btn" type="button">한 판 더</button>
       <div id="again-status"></div>
     </div>
+    <button id="home-btn" class="hidden" type="button">처음 화면으로</button>
     <div id="role"></div>
   </section>
 </main>
 
 <script type="module">
   import * as rt from "./realtime.js";
-  import { COLS, ROWS, COLOR, seatOf } from "./game.js";
+  import { COLS, ROWS, COLOR, WAIT_MS, seatOf } from "./game.js";
 
   const $ = (id) => document.getElementById(id);
   const SAVE_ROOM = "week09.room";
@@ -258,6 +271,9 @@
     if (game.status === "waiting") {
       msg.textContent = "상대를 기다리는 중…";
       sub.textContent = "두 사람이 모이면 저절로 시작해요.";
+    } else if (game.status === "playing" && game.pause) {
+      msg.textContent = `⏸ 게임 멈춤 · ${nameOf(game.pause.seat)} 님이 나갔어요`;
+      sub.textContent = game.pause.seat === me ? "돌아왔어요! 이어서 하는 중…" : "돌아오면 하던 데서 이어서 해요.";
     } else if (game.status === "playing") {
       msg.textContent = `${nameOf(game.turn)} 차례 (${COLOR[game.turn]})`;
       sub.textContent = !me ? "구경하는 중이에요."
@@ -265,11 +281,16 @@
     } else {
       msg.classList.add("big");
       msg.textContent = game.winner === "draw" ? "비겼어요!" : `${nameOf(game.winner)} 이겼어요! 🎉`;
-      sub.textContent = game.winner === "draw" ? "판이 꽉 찼어요." : `${COLOR[game.winner]} 돌 네 개가 이어졌어요.`;
+      sub.textContent = game.winner === "draw" ? "판이 꽉 찼어요."
+        : game.reason === "left" ? `${nameOf(game.winner === "p1" ? "p2" : "p1")} 님이 20초 안에 돌아오지 않았어요.`
+        : `${COLOR[game.winner]} 돌 네 개가 이어졌어요.`;
     }
 
     // 판
-    const canPlay = !busy && me && game.status === "playing" && game.turn === me;
+    const canPlay = !busy && me && game.status === "playing" && !game.pause && game.turn === me;
+    board.classList.toggle("paused", !!game.pause);
+    board.dataset.pause = game.pause ? game.pause.seat : "";
+    drawWait();
     board.classList.toggle("can", !!canPlay);
     const win = new Set(game.line);
     board.querySelectorAll(".cell").forEach((cell, i) => {
@@ -294,10 +315,48 @@
       $("again-btn").disabled = busy || !me || game.again[me];
     }
 
+    // 상대가 안 돌아와 끝났으면 처음 화면으로 가는 단추
+    $("home-btn").classList.toggle("hidden", !(game.status === "over" && game.reason === "left"));
+
     // 나는 누구인지
     $("role").textContent = me ? `나는 ${COLOR[me]} 돌 (${nameOf(me)})`
       : (game.seats.p1 && game.seats.p2) ? "자리가 다 찼어요. 구경하는 중이에요 👀" : "";
   }
+
+  // 남은 시간: 서버 시각으로 세서 누구 화면에서나 같은 숫자가 보이게 한다
+  let waitTimer = null;
+  function drawWait() {
+    clearInterval(waitTimer);
+    const box = $("wait");
+    if (!game || !game.pause || !room) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    const tick = () => {
+      if (!game || !game.pause) return;
+      const left = Math.max(0, Math.ceil((game.pause.since + WAIT_MS - room.serverNow()) / 1000));
+      $("wait-sec").textContent = `${left}초`;
+      $("wait-text").textContent = left > 0
+        ? `${nameOf(game.pause.seat)} 님이 ${left}초 안에 돌아오지 않으면 ${nameOf(game.pause.seat === "p1" ? "p2" : "p1")} 님이 이겨요.`
+        : "시간이 다 됐어요. 정리하는 중…";
+    };
+    tick();
+    waitTimer = setInterval(tick, 250);
+  }
+
+  // ---------- 처음 화면으로 ----------
+  function goHome() {
+    if (room) room.leave();
+    room = null;
+    game = null;
+    clearInterval(waitTimer);
+    save(SAVE_ROOM, null); // 다시 열어도 이 방으로 돌아가지 않는다
+    clearError();
+    $("people-card").classList.add("hidden");
+    $("game-card").classList.add("hidden");
+    $("new-code").classList.add("hidden");
+    $("code-input").value = "";
+    window.scrollTo(0, 0);
+  }
+  $("home-btn").addEventListener("click", goHome);
 
   async function send(what) {
     if (!room || busy) return;
@@ -331,7 +390,10 @@
     $("score").replaceChildren();
     $("role").textContent = "";
     $("again-box").classList.add("hidden");
-    $("board").classList.remove("can");
+    $("home-btn").classList.add("hidden");
+    $("wait").classList.add("hidden");
+    clearInterval(waitTimer);
+    $("board").classList.remove("can", "paused");
     delete $("board").dataset.board;
     delete $("board").dataset.status;
     delete $("board").dataset.turn;

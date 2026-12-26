@@ -7,6 +7,7 @@ export const ROWS = 6;   // 세로 6칸
 export const EMPTY_BOARD = "0".repeat(COLS * ROWS);
 export const SEATS = ["p1", "p2"];             // p1 = 빨강, p2 = 노랑
 export const COLOR = { p1: "빨강", p2: "노랑" };
+export const WAIT_MS = 20000; // 친구가 나가면 기다려 주는 시간 (20초)
 const other = (seat) => (seat === "p1" ? "p2" : "p1");
 
 // ---------- 서버 값 다듬기 ----------
@@ -31,7 +32,12 @@ export function clean(raw) {
   const again = { p1: !!(v.again && v.again.p1 === true), p2: !!(v.again && v.again.p2 === true) };
   const last = Number.isInteger(v.last) && v.last >= 0 && v.last < 42 ? v.last : -1;
   const round = Number.isInteger(v.round) && v.round >= 1 ? v.round : 1;
-  return { seats, board, status, turn, starter, winner, line, score, again, last, round };
+  // 멈춤: 하는 중에 한 사람이 나가면 { seat: 나간 자리, since: 나간 서버 시각 }
+  const pause = status === "playing" && v.pause && SEATS.includes(v.pause.seat) && Number.isFinite(v.pause.since)
+    ? { seat: v.pause.seat, since: v.pause.since } : null;
+  // 어떻게 끝났는지: "left" = 상대가 돌아오지 않아서
+  const reason = status === "over" && v.reason === "left" ? "left" : "";
+  return { seats, board, status, turn, starter, winner, line, score, again, last, round, pause, reason };
 }
 
 // 서버에 넣을 모양 (빈 값은 빼서 깔끔하게)
@@ -43,6 +49,8 @@ function pack(s) {
   for (const k of SEATS) if (s.seats[k]) out.seats[k] = s.seats[k];
   if (s.winner) out.winner = s.winner;
   if (s.line.length) out.line = s.line;
+  if (s.pause) out.pause = s.pause;
+  if (s.reason) out.reason = s.reason;
   if (s.again.p1 || s.again.p2) out.again = { ...(s.again.p1 ? { p1: true } : {}), ...(s.again.p2 ? { p2: true } : {}) };
   return out;
 }
@@ -102,6 +110,7 @@ export function drop(raw, uid, col) {
   if (!seat) return { next: null, why: "구경하는 사람은 돌을 놓을 수 없어요." };
   if (s.status === "waiting") return { next: null, why: "아직 상대가 오지 않았어요." };
   if (s.status === "over") return { next: null, why: "이번 판은 끝났어요. \"한 판 더\" 를 눌러 주세요." };
+  if (s.pause) return { next: null, why: "게임이 멈췄어요. 친구가 돌아올 때까지 기다려 주세요." };
   if (s.turn !== seat) return { next: null, why: "지금은 상대 차례예요." };
   if (!Number.isInteger(col) || col < 0 || col >= COLS) return { next: null, why: "그런 줄은 없어요." };
   let idx = -1;
@@ -141,6 +150,44 @@ export function playAgain(raw, uid) {
     s.last = -1;
     s.again = { p1: false, p2: false };
     s.round++;
+    s.pause = null;
+    s.reason = "";
   }
+  return { next: pack(s) };
+}
+
+// ---------- 친구가 나갔을 때 ----------
+// 세 가지 모두 남아 있는 사람(또는 돌아온 사람)의 화면이 저절로 부른다.
+
+// ④ 멈추기: 하는 중에 상대(awaySeat)가 나갔다. since = 나간 것을 본 서버 시각.
+export function pauseFor(raw, uid, awaySeat, since) {
+  const s = clean(raw);
+  const me = seatOf(s, uid);
+  if (!me || awaySeat === me || !SEATS.includes(awaySeat)) return { next: null, why: "already" };
+  if (s.status !== "playing" || s.pause) return { next: null, why: "already" };
+  s.pause = { seat: awaySeat, since };
+  return { next: pack(s) };
+}
+
+// ⑤ 이어서 하기: 나갔던 자리(backSeat)의 사람이 돌아왔다. 판·차례는 그대로.
+export function resume(raw, backSeat) {
+  const s = clean(raw);
+  if (!s.pause || s.pause.seat !== backSeat) return { next: null, why: "already" };
+  s.pause = null;
+  return { next: pack(s) };
+}
+
+// ⑥ 20초가 지나도 안 돌아왔다 → 남은 사람이 이긴 것으로 끝.
+export function forfeit(raw, uid, now) {
+  const s = clean(raw);
+  const me = seatOf(s, uid);
+  if (!me || !s.pause || s.pause.seat === me) return { next: null, why: "already" };
+  if (now < s.pause.since + WAIT_MS) return { next: null, why: "already" };
+  s.status = "over";
+  s.winner = me;
+  s.reason = "left";
+  s.score[me]++;
+  s.line = [];
+  s.pause = null;
   return { next: pack(s) };
 }

@@ -146,6 +146,12 @@ export function enterRoom(code, name, handlers) {
   const roomPath = `${ROOMS}/${code}`;
   const stops = [];
   const fail = (e) => handlers.onError(errorText(e));
+  // 서버 값이 저장된 곳에서 곧바로 불릴 수도 있어서, 같이 쓰는 값은 맨 위에 둔다.
+  let lastState = null;   // 서버가 받아 준 지금 게임 state
+  let offset = 0;         // 서버 시각 - 내 시계
+  let awaySince = null;   // 상대가 안 보이기 시작한 서버 시각
+  let timer = null;
+  let autoBusy = false, recheck = false, closed = false;
 
   // --- 사람들 ---
   stops.push(onValue(ref(db, `${roomPath}/members`), (snap) => {
@@ -163,6 +169,7 @@ export function enterRoom(code, name, handlers) {
   const tabRef = push(ref(db, `${roomPath}/online/${myUid}`));
   let tabConfirmed = false; // 내 탭 표시를 서버가 받아 줬는지
   let lastOnline = null;
+  let onlineNow = null; // 들어와 있는 uid (서버 값)
 
   const emitOnline = () => {
     if (!lastOnline) return;
@@ -175,6 +182,8 @@ export function enterRoom(code, name, handlers) {
       });
     });
     handlers.onOnline(onlineUids);
+    onlineNow = onlineUids;
+    watchAway();
   };
 
   stops.push(onValue(ref(db, `${roomPath}/online`), (snap) => {
@@ -238,7 +247,9 @@ export function enterRoom(code, name, handlers) {
 
   let claimed = false;
   stops.push(onValue(stateRef, (s) => {
-    handlers.onState(game.clean(s.val()));
+    lastState = game.clean(s.val());
+    handlers.onState(lastState);
+    watchAway();
     // 처음 state 를 받으면 자리를 잡는다 (빈 자리가 없으면 구경)
     if (!claimed) {
       claimed = true;
@@ -246,10 +257,58 @@ export function enterRoom(code, name, handlers) {
     }
   }, fail));
 
+  // --- 친구가 나갔을 때 (남은 사람·돌아온 사람의 화면이 저절로 state 를 고친다) ---
+  // 서버 시각: 두 화면의 남은 시간이 같게 보이도록 내 시계 대신 서버 시각을 쓴다.
+  stops.push(onValue(ref(db, ".info/serverTimeOffset"), (s) => { offset = Number(s.val()) || 0; }));
+  const serverNow = () => Date.now() + offset;
+
+  const GRACE_MS = 1500; // 새로 고침처럼 잠깐 끊긴 것은 멈추지 않는다
+
+  function auto(rule) {
+    if (autoBusy) { recheck = true; return; }
+    autoBusy = true;
+    change(rule)
+      .catch((e) => { if (e.code !== "game") fail(e); })
+      .finally(() => {
+        autoBusy = false;
+        if (recheck) { recheck = false; watchAway(); }
+      });
+  }
+
+  function watchAway() {
+    if (closed) return;
+    clearTimeout(timer);
+    const s = lastState;
+    if (!s || !onlineNow || !tabConfirmed) return; // 나도 서버에 들어와 있어야 판단한다
+    const me = game.seatOf(s, myUid);
+    if (!me || s.status !== "playing") { awaySince = null; return; }
+    const other = me === "p1" ? "p2" : "p1";
+    const isOn = (seat) => !!(s.seats[seat] && onlineNow.has(s.seats[seat].uid));
+
+    if (s.pause) {
+      awaySince = null;
+      if (isOn(s.pause.seat)) return auto((cur) => game.resume(cur, s.pause.seat)); // 돌아옴 → 이어서
+      if (s.pause.seat === other) {
+        const left = s.pause.since + game.WAIT_MS - serverNow();
+        if (left <= 0) return auto((cur) => game.forfeit(cur, myUid, serverNow())); // 20초 지남 → 끝
+        timer = setTimeout(watchAway, Math.min(left + 50, 1000));
+      }
+      return;
+    }
+    if (isOn(other)) { awaySince = null; return; }
+    if (awaySince == null) awaySince = serverNow();
+    const wait = awaySince + GRACE_MS - serverNow();
+    if (wait > 0) { timer = setTimeout(watchAway, wait + 50); return; }
+    const since = awaySince;
+    auto((cur) => game.pauseFor(cur, myUid, other, since)); // 상대가 나감 → 멈춤
+  }
+
   const dropAt = (col) => change((cur) => game.drop(cur, myUid, col));
   const again = () => change((cur) => game.playAgain(cur, myUid));
 
   function leave() {
+    closed = true;
+    clearTimeout(timer);
     stops.forEach((stop) => stop());
     window.removeEventListener("pagehide", onPageHide);
     window.removeEventListener("pageshow", onPageShow);
@@ -258,5 +317,5 @@ export function enterRoom(code, name, handlers) {
     remove(tabRef).catch(() => {});
   }
 
-  return { dropAt, again, leave, myUid };
+  return { dropAt, again, leave, serverNow, myUid };
 }

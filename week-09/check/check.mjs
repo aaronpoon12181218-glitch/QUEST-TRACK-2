@@ -224,6 +224,28 @@ rule("한 판 더: 둘 다 눌러야 새 판, 먼저 두는 사람이 바뀜, �
   must(two.status === "playing" && two.turn === "p2" && two.board === G.EMPTY_BOARD && two.score.p1 === 1 && two.round === 2,
     JSON.stringify(two));
 });
+rule("친구가 나가면 멈춤: 멈춘 동안은 아무도 못 둠", () => {
+  const p = G.pauseFor(st, "u1", "p2", 1000).next;
+  must(p.pause.seat === "p2" && p.pause.since === 1000 && p.status === "playing", JSON.stringify(p));
+  must(G.drop(p, "u1", 0).next === null, "멈췄는데 둠");
+  must(G.pauseFor(st, "u3", "p2", 1000).next === null, "구경꾼이 멈춤");
+  must(G.pauseFor(st, "u1", "p1", 1000).next === null, "나 자신을 나갔다고 함");
+});
+rule("20초 안에 돌아오면 이어서 (판·차례 그대로)", () => {
+  const p = G.pauseFor(st, "u1", "p2", 1000).next;
+  must(G.forfeit(p, "u1", 1000 + G.WAIT_MS - 1).next === null, "20초 전에 끝남");
+  const r = G.resume(p, "p2").next;
+  must(!r.pause && r.status === "playing" && r.board === st.board && r.turn === st.turn, JSON.stringify(r));
+});
+rule("20초가 지나면 남은 사람이 이김 (점수 +1), 나간 사람은 못 끝냄", () => {
+  const p = G.pauseFor(st, "u1", "p2", 1000).next;
+  must(G.forfeit(p, "u2", 1000 + G.WAIT_MS).next === null, "나간 사람이 끝냄");
+  const f = G.forfeit(p, "u1", 1000 + G.WAIT_MS).next;
+  must(f.status === "over" && f.winner === "p1" && f.reason === "left" && f.score.p1 === st.score.p1 + 1 && !f.pause, JSON.stringify(f));
+  must(G.resume(f, "p2").next === null, "끝난 뒤에 이어짐");
+  const again = G.playAgain(G.playAgain(f, "u1").next, "u2").next;
+  must(again.status === "playing" && !again.reason, "한 판 더 뒤에 '나가서 끝남' 이 남음");
+});
 
 // 두 화면에 같은 글이 보이는지
 async function sameOnBoth(text) {
@@ -395,17 +417,93 @@ try {
     if (await a.evaluate(ERROR)) throw new Error("오류 글이 남음");
   });
 
+  const PAUSE = `document.getElementById('board').dataset.pause`;
+  const WAIT_SEC = `(document.getElementById('wait').classList.contains('hidden') ? -1 : parseInt(document.getElementById('wait-sec').textContent, 10))`;
+  const HOME_SHOWN = `!document.getElementById('home-btn').classList.contains('hidden')`;
+
   await step("새로 고침해도 같은 방, 같은 판 (로그인 다시 안 함)", async () => {
     const want = await a.evaluate(BOARD);
     await b.goto(URL_);
     await b.waitFor(has(PEOPLE, "나래 (나)들어와 있음"), "B 가 방으로 돌아옴");
     await b.waitFor(`${BOARD} === '${want}'`, "B 판이 그대로");
     await b.waitFor(`document.getElementById('role').textContent.includes('노랑')`, "B 는 여전히 노랑");
+    // 새로 고침이 길었으면 잠깐 멈췄다가 저절로 이어진다
+    await a.waitFor(`${PAUSE} === '' && ${STATUS_IS("playing")}`, "A 이어서 하는 중");
+    await b.waitFor(`${PAUSE} === '' && ${STATUS_IS("playing")}`, "B 이어서 하는 중");
   });
 
-  await step("B 가 나가면 A 화면에 나가 있음", async () => {
+  await step("나래가 나가면 가람 화면: 게임 멈춤, 남은 시간이 20초부터 줄어듦", async () => {
     await b.goto("about:blank");
+    const t = Date.now();
     await a.waitFor(has(PEOPLE, "나래나가 있음"), "A 가 B 나가 있음을 봄", 5000);
+    await a.waitFor(`${PAUSE} === 'p2'`, "A 화면 멈춤", 6000);
+    console.log(`        멈추기까지 ${Date.now() - t}ms`);
+    if (!(await a.evaluate(has(MESSAGE, "게임 멈춤")))) throw new Error("멈춤 글이 없음");
+    const s1 = await a.waitFor(`${WAIT_SEC} > 0 && ${WAIT_SEC}`, "남은 시간이 보임");
+    await sleep(2100);
+    const s2 = await a.evaluate(WAIT_SEC);
+    console.log(`        남은 시간 ${s1}초 → 2초 뒤 ${s2}초`);
+    await a.shot("w09-pause-A.png");
+    if (!(s1 <= 20 && s1 >= 16 && s2 <= s1 - 2 && s2 >= s1 - 3)) throw new Error(`남은 시간이 이상함: ${s1} → ${s2}`);
+  });
+
+  await step("멈춘 동안은 둘 수 없음", async () => {
+    const before = await a.evaluate(BOARD);
+    await a.evaluate(FORCE_CLICK(6));
+    await a.waitFor(has(ERROR, "멈췄어요"), "A 오류 글");
+    await sleep(400);
+    if ((await a.evaluate(BOARD)) !== before) throw new Error("판이 바뀜");
+  });
+
+  await step("20초 안에 돌아오면 하던 데서 이어서 (판·차례 그대로)", async () => {
+    const board = await a.evaluate(BOARD), turn = await a.evaluate(`document.getElementById('board').dataset.turn`);
+    await b.goto(URL_);
+    await b.waitFor(`${BOARD} === '${board}'`, "B 판 그대로");
+    await a.waitFor(`${PAUSE} === '' && ${STATUS_IS("playing")}`, "A 멈춤 풀림");
+    await b.waitFor(`${PAUSE} === '' && ${STATUS_IS("playing")}`, "B 멈춤 풀림");
+    if ((await a.evaluate(`document.getElementById('board').dataset.turn`)) !== turn) throw new Error("차례가 바뀜");
+    if (!(await a.evaluate(`document.getElementById('wait').classList.contains('hidden')`))) throw new Error("남은 시간이 그대로 보임");
+    await sameOnBoth(turn === "p1" ? "가람 차례 (빨강)" : "나래 차례 (노랑)");
+    // 차례인 사람이 이어서 둘 수 있음
+    const [who, see, mark] = turn === "p1" ? [a, b, "1"] : [b, a, "2"];
+    await who.evaluate(CLICK_TOP(6));
+    await see.waitFor(`${BOARD}[41] === '${mark}'`, "상대가 이어서 둔 돌을 봄");
+    await a.evaluate(`(document.getElementById('error').classList.add('hidden'), true)`); // 멈춤 때 본 오류 글은 지운다
+  });
+
+  await step("20초 지나도 안 돌아오면 가람이 이김 (점수 +1), '처음 화면으로' 단추", async () => {
+    const before = await a.evaluate(SCORE);
+    await b.goto("about:blank");
+    const t = Date.now();
+    await a.waitFor(STATUS_IS("over"), "A 끝남", 30000);
+    const ms = Date.now() - t;
+    console.log(`        끝나기까지 ${ms}ms`);
+    if (ms < 19000) throw new Error(`20초 전에 끝남 (${ms}ms)`);
+    if (!(await a.evaluate(has(MESSAGE, "가람 이겼어요")))) throw new Error("이긴 사람 글이 없음");
+    if (!(await a.evaluate(has(`document.getElementById('sub').textContent`, "나래 님이 20초 안에 돌아오지 않았어요")))) throw new Error("까닭 글이 없음");
+    const after = await a.evaluate(SCORE);
+    console.log(`        점수 ${before} → ${after}`);
+    if (!before.includes("가람1:0나래") || !after.includes("가람2:0나래")) throw new Error("점수가 이상함");
+    if (!(await a.evaluate(HOME_SHOWN))) throw new Error("'처음 화면으로' 단추가 없음");
+    await a.shot("w09-left-A.png");
+    if (!(await a.evaluate(`document.getElementById('wait').classList.contains('hidden')`))) throw new Error("남은 시간이 그대로 보임");
+  });
+
+  await step("나래가 나중에 돌아와도 같은 결과가 보임", async () => {
+    await b.goto(URL_);
+    await b.waitFor(STATUS_IS("over") + " && " + has(MESSAGE, "가람 이겼어요"), "B 가 결과를 봄");
+    await b.waitFor(has(SCORE, "가람2:0나래"), "B 점수");
+    await b.waitFor(HOME_SHOWN, "B 에도 단추");
+  });
+
+  await step("'처음 화면으로' → 방 화면이 닫히고, 새로 고침해도 처음 화면", async () => {
+    await a.evaluate(`(document.getElementById('home-btn').click(), true)`);
+    await a.waitFor(`document.getElementById('game-card').classList.contains('hidden') && document.getElementById('people-card').classList.contains('hidden')`, "A 처음 화면");
+    await b.waitFor(has(PEOPLE, "가람나가 있음"), "B 가 A 나감을 봄", 5000);
+    await a.goto(URL_);
+    await a.waitFor(CONNECTED, "A 다시 연결");
+    await sleep(2500);
+    if (!(await a.evaluate(`document.getElementById('game-card').classList.contains('hidden')`))) throw new Error("지난 방으로 다시 들어감");
   });
 
   await step("오류 글이 남아 있지 않음 (A)", async () => {
