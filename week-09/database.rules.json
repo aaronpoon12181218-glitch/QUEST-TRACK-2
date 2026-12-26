@@ -1,0 +1,48 @@
+{
+  "rules": {
+    "apps": {
+      "$app": {
+        "rooms": {
+          "$room": {
+            ".read": "auth != null && data.child('members').child(auth.uid).exists()",
+            "owner": {
+              ".read": "auth != null",
+              ".write": "auth != null && !data.exists() && newData.val() === auth.uid && $room.matches(/^[A-Z0-9]{4}$/) && $app.matches(/^[a-z0-9-]{1,39}$/)"
+            },
+            "members": {
+              "$uid": {
+                ".write": "auth != null && $uid === auth.uid && newData.parent().parent().child('owner').exists()",
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 10"
+                }
+              }
+            },
+            "online": {
+              "$uid": {
+                ".write": "auth != null && $uid === auth.uid && root.child('apps').child($app).child('rooms').child($room).child('members').child(auth.uid).exists()"
+              }
+            },
+            "messages": {
+              "$msg": {
+                ".write": "auth != null && !data.exists() && newData.child('uid').val() === auth.uid && root.child('apps').child($app).child('rooms').child($room).child('members').child(auth.uid).exists()",
+                ".validate": "newData.hasChildren(['uid', 'name', 'text', 'at'])",
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 10"
+                },
+                "text": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200"
+                },
+                "at": {
+                  ".validate": "newData.val() === now"
+                }
+              }
+            },
+            "state": {
+              ".write": "auth != null && root.child('apps').child($app).child('rooms').child($room).child('members').child(auth.uid).exists()"
+            }
+          }
+        }
+      }
+    }
+  }
+}
