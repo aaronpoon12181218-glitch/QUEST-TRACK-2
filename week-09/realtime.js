@@ -1,6 +1,7 @@
 // 주고받는 코드는 모두 이 파일에 모아 둔다.
 // 화면(index.html)은 여기서 넘겨주는 "서버가 받아 준 값"만 그린다.
 // week-08 채팅방에서 방 만들기·들어가기·들어와 있는지 표시만 가져왔다 (대화·투표는 뺐다).
+// 게임(네 개 잇기)의 규칙은 game.js 에 있고, 여기서는 그 규칙으로 state 칸을 고친다.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
@@ -10,6 +11,7 @@ import {
   getDatabase, ref, get, set, push, remove,
   onValue, onDisconnect, goOffline, goOnline, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import * as game from "./game.js";
 
 // 선생님이 우리 반에 만들어 준 Firebase 프로젝트 (공개해도 되는 이름표)
 const firebaseConfig = {
@@ -43,7 +45,7 @@ export function errorText(err) {
   if (/PERMISSION_DENIED|permission[_ -]denied/i.test(code + msg)) {
     return "서버가 허락하지 않았어요 (보안 규칙에 맞지 않음).";
   }
-  if (code === "no-room") return msg;
+  if (code === "no-room" || code === "game") return msg;
   if (/maxretry/i.test(code + msg)) {
     return "동시에 누른 사람이 많아 서버에 넣지 못했어요. 한 번 더 눌러 주세요.";
   }
@@ -137,9 +139,10 @@ export async function myNameIn(code) {
 }
 
 // ③ 방 안: 사람들, 들어와 있는지, 게임 값(state)을 듣는다.
-// handlers: { onMembers(map), onOnline(set), onCount(number), onError(text) }
+// handlers: { onMembers(map), onOnline(set), onState(게임 state), onError(text) }
+// name: 내 별명 (자리를 잡을 때 state 에 같이 적는다)
 // 돌려주는 함수를 부르면 방에서 나간다.
-export function enterRoom(code, handlers) {
+export function enterRoom(code, name, handlers) {
   const roomPath = `${ROOMS}/${code}`;
   const stops = [];
   const fail = (e) => handlers.onError(errorText(e));
@@ -210,17 +213,41 @@ export function enterRoom(code, handlers) {
   window.addEventListener("pageshow", onPageShow);
 
   // --- 게임 값 (그 방의 state 칸) ---
-  // state/count = 숫자. 두 사람이 함께 쓰는 게임 값은 state 칸에만 둔다.
-  // 쓰기는 트랜잭션으로 하고 applyLocally:false 로 둔다.
+  // 두 사람이 함께 쓰는 게임 값은 모두 state 칸에만 둔다. 규칙은 game.js 에 있다.
+  // 쓰기는 모두 트랜잭션으로 하고 applyLocally:false 로 둔다.
   // → 서버가 받아 준 뒤에야 onValue 가 불려 화면이 바뀐다.
-  const countRef = ref(db, `${roomPath}/state/count`);
-  const toCount = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
-  stops.push(onValue(countRef, (s) => handlers.onCount(toCount(s.val())), fail));
+  // → 두 사람이 같은 순간 눌러도 서버가 하나씩 차례로 처리하고, 규칙에 안 맞으면 그만둔다.
+  const stateRef = ref(db, `${roomPath}/state`);
+  const NO_LOCAL = { applyLocally: false };
 
-  async function plusOne() {
-    // 두 사람이 같은 순간 눌러도 서버가 하나씩 차례로 더해 준다 (둘 다 반영됨)
-    await runTransaction(countRef, (cur) => toCount(cur) + 1, { applyLocally: false });
+  // game.js 의 규칙 하나로 state 를 고친다. 못 하면 까닭을 담은 오류를 던진다.
+  async function change(rule) {
+    let why = "";
+    const r = await runTransaction(stateRef, (cur) => {
+      const out = rule(cur);
+      why = out.why || "";
+      return out.next || undefined; // undefined = 아무것도 바꾸지 않고 그만둠
+    }, NO_LOCAL);
+    if (!r.committed && why && why !== "already" && why !== "full") {
+      const err = new Error(why);
+      err.code = "game";
+      throw err;
+    }
+    return r.committed ? "ok" : why;
   }
+
+  let claimed = false;
+  stops.push(onValue(stateRef, (s) => {
+    handlers.onState(game.clean(s.val()));
+    // 처음 state 를 받으면 자리를 잡는다 (빈 자리가 없으면 구경)
+    if (!claimed) {
+      claimed = true;
+      change((cur) => game.claimSeat(cur, myUid, name)).catch(fail);
+    }
+  }, fail));
+
+  const dropAt = (col) => change((cur) => game.drop(cur, myUid, col));
+  const again = () => change((cur) => game.playAgain(cur, myUid));
 
   function leave() {
     stops.forEach((stop) => stop());
@@ -231,5 +258,5 @@ export function enterRoom(code, handlers) {
     remove(tabRef).catch(() => {});
   }
 
-  return { plusOne, leave, myUid };
+  return { dropAt, again, leave, myUid };
 }

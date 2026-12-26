@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, dirname, extname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -84,6 +84,13 @@ async function launchBrowser(who) {
     return {
       evaluate,
       goto: (url) => send("Page.navigate", { url }),
+      // 화면 사진 (SHOT=폴더 를 주고 돌리면 그 폴더에 저장)
+      async shot(name) {
+        if (!process.env.SHOT) return;
+        await send("Emulation.setDeviceMetricsOverride", { width: 900, height: 1250, deviceScaleFactor: 1, mobile: false });
+        const r = await send("Page.captureScreenshot", { format: "png" });
+        writeFileSync(join(process.env.SHOT, name), Buffer.from(r.data, "base64"));
+      },
       async waitFor(expr, what, ms = 15000) {
         const end = Date.now() + ms;
         let last;
@@ -107,11 +114,15 @@ async function launchBrowser(who) {
 const PEOPLE = `[...document.querySelectorAll('#people li')].map(li => li.textContent).join(' | ')`;
 const ERROR = `(() => { const e = document.getElementById('error'); return e.classList.contains('hidden') ? '' : e.textContent; })()`;
 const CONNECTED = `document.getElementById('status').textContent === '서버에 연결됨'`;
-const COUNT = `document.getElementById('count').textContent`;
-const PLUS_READY = `!document.getElementById('plus-btn').disabled`;
-const CLICK_PLUS = `(document.getElementById('plus-btn').click(), true)`;
+const BOARD = `document.getElementById('board').dataset.board`;
+const STATUS_IS = (st) => `document.getElementById('board').dataset.status === ${JSON.stringify(st)}`;
+const MESSAGE = `document.getElementById('message').textContent`;
+const SCORE = `document.getElementById('score').textContent.replace(/\\s+/g, '')`;
+const AGAIN = `document.getElementById('again-status').textContent`;
+const CLICK_TOP = (col) => `(document.querySelectorAll('#board .cell')[${col}].click(), true)`;
+// 꺼진 칸 단추를 억지로 켜고 누른다 (화면을 속여도 규칙이 막는지 보려고)
+const FORCE_CLICK = (col) => `(() => { const c = document.querySelectorAll('#board .cell')[${col}]; c.disabled = false; c.click(); return true; })()`;
 const has = (expr, text) => `(${expr}).includes(${JSON.stringify(text)})`;
-const countIs = (n) => `${COUNT} === ${JSON.stringify(String(n))}`;
 const join2 = (code, name) => `(() => {
   document.getElementById('code-input').value = ${JSON.stringify(code)};
   document.getElementById('name-input').value = ${JSON.stringify(name)};
@@ -139,6 +150,85 @@ async function step(name, fn) {
   const t = Date.now();
   try { await fn(); pass++; console.log(`  통과  ${name} (${Date.now() - t}ms)`); }
   catch (e) { fail++; console.log(`  실패  ${name} → ${e.message}`); }
+}
+
+// ---------- 규칙 시험 (game.js, 브라우저 없이) ----------
+// 세 번째 사람(구경)은 시험용 브라우저가 두 개뿐이라 여기서 가짜 uid 로 시험한다.
+const G = await import(pathToFileURL(join(ROOT, "game.js")).href);
+const put = (b, i, v) => b.slice(0, i) + v + b.slice(i + 1);
+function rule(name, fn) {
+  try { fn(); pass++; console.log(`  통과  [규칙] ${name}`); }
+  catch (e) { fail++; console.log(`  실패  [규칙] ${name} → ${e.message}`); }
+}
+const must = (ok, msg) => { if (!ok) throw new Error(msg); };
+let st = null;
+rule("첫 사람은 빨강, 아직 시작 안 함", () => {
+  st = G.claimSeat(null, "u1", "가람").next;
+  must(st.seats.p1.uid === "u1" && st.status === "waiting", JSON.stringify(st));
+});
+rule("둘째 사람은 노랑, 들어오면 시작 (빨강 먼저)", () => {
+  st = G.claimSeat(st, "u2", "나래").next;
+  must(st.seats.p2.uid === "u2" && st.status === "playing" && st.turn === "p1", JSON.stringify(st));
+});
+rule("세 번째 사람은 자리가 없어 구경 (state 그대로)", () => {
+  const r = G.claimSeat(st, "u3", "다온");
+  must(r.next === null && r.why === "full", JSON.stringify(r));
+  must(G.seatOf(G.clean(st), "u3") === null, "구경꾼에게 자리가 생김");
+});
+rule("같은 사람이 다시 들어와도 자리 그대로", () => {
+  must(G.claimSeat(st, "u1", "가람").next === null, "자리가 바뀜");
+});
+rule("구경꾼·차례 아닌 사람은 못 둠", () => {
+  must(G.drop(st, "u3", 0).next === null, "구경꾼이 둠");
+  must(G.drop(st, "u2", 0).next === null, "나래가 가람 차례에 둠");
+});
+rule("꽉 찬 줄에는 못 둠", () => {
+  let s2 = { ...st, board: "1212121" + "0".repeat(35) };
+  for (let r = 0; r < 6; r++) s2.board = put(s2.board, r * 7, r % 2 ? "1" : "2");
+  must(G.drop(s2, "u1", 0).next === null, "꽉 찬 줄에 둠");
+});
+for (const [name, cells] of [
+  ["가로", [35, 36, 37, 38]], ["세로", [14, 21, 28, 35]],
+  ["대각선 ↘", [14, 22, 30, 38]], ["대각선 ↙", [17, 23, 29, 35]],
+]) {
+  rule(`${name} 넷 이으면 이김`, () => {
+    let b = G.EMPTY_BOARD;
+    for (const i of cells) b = put(b, i, "1");
+    const line = G.findLine(b, cells[3]);
+    must(line && cells.every((i) => line.includes(i)), JSON.stringify(line));
+  });
+}
+rule("셋만 이으면 안 이김", () => {
+  let b = G.EMPTY_BOARD;
+  for (const i of [35, 36, 37]) b = put(b, i, "1");
+  must(G.findLine(b, 37) === null, "셋인데 이김");
+});
+rule("판이 꽉 차고 아무도 못 이으면 비김", () => {
+  // 넷이 이어지지 않게 채운 판에서 마지막 한 칸(0번)만 비워 둔다
+  const rows = ["1122112", "2211221", "1122112", "2211221", "1122112", "2211221"];
+  let b = rows.join("");
+  const last = b[0];
+  b = "0" + b.slice(1);
+  const seat = last === "1" ? "p1" : "p2";
+  const s2 = { ...st, board: b, turn: seat };
+  const r = G.drop(s2, seat === "p1" ? "u1" : "u2", 0);
+  must(r.next && r.next.status === "over" && r.next.winner === "draw" && r.next.score.draw === 1, JSON.stringify(r));
+});
+rule("한 판 더: 둘 다 눌러야 새 판, 먼저 두는 사람이 바뀜, 점수는 남음", () => {
+  const over = { ...st, status: "over", winner: "p1", line: [35, 36, 37, 38], score: { p1: 1, p2: 0, draw: 0 } };
+  const one = G.playAgain(over, "u1").next;
+  must(one.status === "over" && one.again.p1 === true, "한 사람만 눌렀는데 바뀜");
+  must(G.playAgain(one, "u1").next === null, "같은 사람이 두 번 누름");
+  must(G.playAgain(one, "u3").next === null, "구경꾼이 누름");
+  const two = G.playAgain(one, "u2").next;
+  must(two.status === "playing" && two.turn === "p2" && two.board === G.EMPTY_BOARD && two.score.p1 === 1 && two.round === 2,
+    JSON.stringify(two));
+});
+
+// 두 화면에 같은 글이 보이는지
+async function sameOnBoth(text) {
+  await a.waitFor(has(MESSAGE, text), `A 에 '${text}'`, 8000);
+  await b.waitFor(has(MESSAGE, text), `B 에 '${text}'`, 8000);
 }
 
 // 지난번 시험 때의 uid (있으면 이번에도 같아야 한다)
@@ -183,10 +273,19 @@ try {
     console.log("        방 코드:", code);
   });
 
+  // 시험용 브라우저는 지난번 방을 기억하고 있어서, 열자마자 그 방으로 돌아가 있을 수 있다.
+  // → "새 방 코드" 가 제목에 뜬 뒤에야 들어간 것으로 본다.
+  const inRoom = (c) => `document.getElementById('room-title').textContent.includes(${JSON.stringify(`방 ${c} `)})`;
+
   await step("② 두 사람이 별명을 넣고 들어감", async () => {
     await a.evaluate(join2(code, "가람"));
+    await a.waitFor(inRoom(code), "A 가 새 방에 들어감");
     await a.waitFor(has(PEOPLE, "가람 (나)들어와 있음"), "A 가 자기를 봄");
+    // 먼저 들어온 사람이 빨강 자리를 잡을 때까지 기다린 뒤 둘째가 들어온다 (실제로도 몇 초 차이가 남)
+    await a.waitFor(`document.getElementById('role').textContent.includes('빨강')`, "A 가 빨강 자리를 잡음");
+    await a.waitFor(STATUS_IS("waiting") + " && " + has(MESSAGE, "기다리는 중"), "A 가 상대를 기다림");
     await b.evaluate(join2(code.toLowerCase(), "나래"));
+    await b.waitFor(inRoom(code), "B 가 새 방에 들어감");
     await b.waitFor(has(PEOPLE, "나래 (나)들어와 있음"), "B 가 자기를 봄");
   });
 
@@ -195,52 +294,113 @@ try {
     await b.waitFor(has(PEOPLE, "가람들어와 있음"), "B 가 A 를 봄");
   });
 
-  await step("채팅은 없음", async () => {
-    const chat = await a.evaluate(`!!document.querySelector('#messages, #send-form, #text-input')`);
-    if (chat) throw new Error("채팅 칸이 남아 있음");
+  await step("채팅·+1 단추는 없음", async () => {
+    const old = await a.evaluate(`!!document.querySelector('#messages, #send-form, #text-input, #plus-btn')`);
+    if (old) throw new Error("채팅 칸이나 +1 단추가 남아 있음");
   });
 
-  await step("새 방은 두 화면 모두 큰 숫자 0 과 +1 단추", async () => {
-    await a.waitFor(countIs(0) + " && " + PLUS_READY, "A 0");
-    await b.waitFor(countIs(0) + " && " + PLUS_READY, "B 0");
+  await step("둘이 모이면 저절로 시작: 판 42칸, 두 화면 모두 가람(빨강) 차례", async () => {
+    await a.waitFor(STATUS_IS("playing"), "A 시작", 8000);
+    await b.waitFor(STATUS_IS("playing"), "B 시작", 8000);
+    const n = await a.evaluate(`document.querySelectorAll('#board .cell').length`);
+    if (n !== 42) throw new Error(`칸이 ${n}개`);
+    await sameOnBoth("가람 차례 (빨강)");
+    if (!(await a.evaluate(`document.getElementById('sub').textContent.includes('내 차례')`))) throw new Error("A 에 '내 차례' 안내가 없음");
+    if (!(await b.evaluate(`[...document.querySelectorAll('#board .cell')].every(c => c.disabled)`))) throw new Error("B 판이 눌림");
   });
 
-  await step("A 가 +1 → 두 화면 모두 1", async () => {
-    await a.evaluate(CLICK_PLUS);
-    const t = Date.now();
-    await b.waitFor(countIs(1), "B 가 1 을 봄", 5000);
-    await a.waitFor(countIs(1), "A 가 1 을 봄", 5000);
-    console.log(`        B 화면에 뜨기까지 ${Date.now() - t}ms`);
+  await step("차례가 아닌 사람은 못 둠 (단추를 억지로 켜고 눌러도 서버가 그만둠)", async () => {
+    const before = await a.evaluate(BOARD);
+    await b.evaluate(FORCE_CLICK(3));
+    await b.waitFor(has(ERROR, "상대 차례"), "B 오류 글");
+    await sleep(600);
+    const after = await a.evaluate(BOARD);
+    if (after !== before) throw new Error(`판이 바뀜: ${before} → ${after} · A: ${await a.evaluate(MESSAGE)} · B: ${await b.evaluate(MESSAGE)} / ${await b.evaluate(ERROR)}`);
   });
 
-  await step("B 가 +1 → 두 화면 모두 2", async () => {
-    await b.evaluate(CLICK_PLUS);
-    await a.waitFor(countIs(2), "A 가 2 를 봄", 5000);
-    await b.waitFor(countIs(2), "B 가 2 를 봄", 5000);
+  await step("돌은 맨 아래로 떨어지고, 두면 차례가 바뀜 (두 화면 같은 판)", async () => {
+    await a.evaluate(CLICK_TOP(0)); // 맨 위 칸을 눌러도
+    await a.waitFor(`${BOARD}[35] === '1'`, "A 화면 맨 아래 빨강");
+    await b.waitFor(`${BOARD}[35] === '1'`, "B 화면 맨 아래 빨강");
+    await sameOnBoth("나래 차례 (노랑)");
   });
 
   await step("누른 순간 화면이 먼저 바뀌지 않음 (서버가 받아 준 값만)", async () => {
-    // 누르고 곧바로(서버 답을 받기 전) 숫자를 읽는다
-    const right = await a.evaluate(`(() => { document.getElementById('plus-btn').click(); return ${COUNT}; })()`);
-    if (right !== "2") throw new Error(`누르자마자 ${right} 로 바뀜`);
-    await a.waitFor(countIs(3), "A 가 3 을 봄", 5000);
-    await b.waitFor(countIs(3), "B 가 3 을 봄", 5000);
+    const right = await b.evaluate(`(() => { document.querySelectorAll('#board .cell')[1].click(); return ${BOARD}[36]; })()`);
+    if (right !== "0") throw new Error("누르자마자 돌이 그려짐");
+    await a.waitFor(`${BOARD}[36] === '2'`, "A 가 노랑을 봄");
+    await b.waitFor(`${BOARD}[36] === '2'`, "B 가 노랑을 봄");
   });
 
-  await step("두 사람이 같은 순간 5번씩 눌러도 하나도 안 빠지고 13", async () => {
-    const tap5 = `(async () => { for (let i = 0; i < 5; i++) document.getElementById('plus-btn').click(); return true; })()`;
-    await Promise.all([a.evaluate(tap5), b.evaluate(tap5)]);
-    await a.waitFor(countIs(13), "A 가 13 을 봄", 10000);
-    await b.waitFor(countIs(13), "B 가 13 을 봄", 10000);
-    await sleep(800);
-    const [ca, cb] = [await a.evaluate(COUNT), await b.evaluate(COUNT)];
-    if (ca !== "13" || cb !== "13") throw new Error(`A ${ca} · B ${cb}`);
+  await step("가람이 세로로 넷 이음 → 두 화면 모두 '가람 이겼어요', 점수 1 : 0, 이은 칸 4개 표시", async () => {
+    // 지금: 가람 0줄, 나래 1줄. 가람 0,0,0 / 나래 1,1 → 가람 0줄에 넷
+    for (const [who, col] of [[a, 0], [b, 1], [a, 0], [b, 1], [a, 0]]) {
+      const n = (await who.evaluate(BOARD)).replace(/0/g, "").length;
+      await who.waitFor(`!document.querySelectorAll('#board .cell')[0].disabled`, "내 차례가 옴");
+      await who.evaluate(CLICK_TOP(col));
+      await a.waitFor(`${BOARD}.replace(/0/g, '').length === ${n + 1}`, "A 판 반영");
+      await b.waitFor(`${BOARD}.replace(/0/g, '').length === ${n + 1}`, "B 판 반영");
+    }
+    await a.waitFor(STATUS_IS("over"), "A 끝남");
+    await b.waitFor(STATUS_IS("over"), "B 끝남");
+    await sameOnBoth("가람 이겼어요");
+    for (const t of [a, b]) {
+      const sc = await t.evaluate(SCORE);
+      if (!sc.includes("가람1:0나래")) throw new Error(`점수가 이상함: ${sc}`);
+      const w = await t.evaluate(`document.querySelectorAll('#board .cell.win').length`);
+      if (w !== 4) throw new Error(`이은 칸 표시가 ${w}개`);
+    }
+    if ((await a.evaluate(BOARD)) !== (await b.evaluate(BOARD))) throw new Error("두 화면의 판이 다름");
+    await a.shot("w09-win-A.png");
+    await b.shot("w09-win-B.png");
   });
 
-  await step("새로 고침해도 같은 방, 같은 숫자 (로그인 다시 안 함)", async () => {
+  await step("끝나면 더 둘 수 없음", async () => {
+    const before = await a.evaluate(BOARD);
+    await b.evaluate(FORCE_CLICK(5));
+    await b.waitFor(has(ERROR, "끝났어요"), "B 오류 글");
+    await sleep(500);
+    if ((await a.evaluate(BOARD)) !== before) throw new Error("판이 바뀜");
+  });
+
+  await step("한 판 더: 한 사람만 누르면 그대로, 둘 다 누르면 새 판 (이번엔 나래 먼저)", async () => {
+    await a.evaluate(`(document.getElementById('again-btn').click(), true)`);
+    await b.waitFor(has(AGAIN, "가람 ✓ 눌렀음") + " && " + has(AGAIN, "나래 기다리는 중"), "B 가 A 눌렀음을 봄");
+    await sleep(500);
+    if (!(await a.evaluate(STATUS_IS("over")))) throw new Error("한 사람만 눌렀는데 새로 시작함");
+    await b.evaluate(`(document.getElementById('again-btn').click(), true)`);
+    await a.waitFor(STATUS_IS("playing") + ` && ${BOARD} === '${"0".repeat(42)}'`, "A 새 판");
+    await b.waitFor(STATUS_IS("playing") + ` && ${BOARD} === '${"0".repeat(42)}'`, "B 새 판");
+    await sameOnBoth("나래 차례 (노랑)");
+    for (const t of [a, b]) {
+      const sc = await t.evaluate(SCORE);
+      if (!sc.includes("가람1:0나래") || !sc.includes("2번째판")) throw new Error(`점수가 이상함: ${sc}`);
+    }
+  });
+
+  await step("두 사람이 같은 순간 눌러도 차례인 사람 돌 하나만 들어감", async () => {
+    await Promise.all([a.evaluate(FORCE_CLICK(2)), b.evaluate(FORCE_CLICK(4))]);
+    await sleep(1200);
+    const ba = await a.evaluate(BOARD), bb = await b.evaluate(BOARD);
+    if (ba !== bb) throw new Error("두 화면의 판이 다름");
+    if (ba.replace(/0/g, "") !== "2" || ba[39] !== "2") throw new Error(`판이 이상함: ${ba}`);
+    await sameOnBoth("가람 차례 (빨강)");
+    await a.waitFor(has(ERROR, "상대 차례"), "A 에 '상대 차례' 오류 글");
+  });
+
+  await step("차례가 된 가람이 두면 오류 글이 사라지고 두 화면 같은 판", async () => {
+    await a.evaluate(CLICK_TOP(2));
+    await a.waitFor(`${BOARD}[37] === '1'`, "A 판 반영");
+    await b.waitFor(`${BOARD}[37] === '1'`, "B 판 반영");
+    if (await a.evaluate(ERROR)) throw new Error("오류 글이 남음");
+  });
+
+  await step("새로 고침해도 같은 방, 같은 판 (로그인 다시 안 함)", async () => {
+    const want = await a.evaluate(BOARD);
     await b.goto(URL_);
     await b.waitFor(has(PEOPLE, "나래 (나)들어와 있음"), "B 가 방으로 돌아옴");
-    await b.waitFor(countIs(13), "B 가 13 을 봄");
+    await b.waitFor(`${BOARD} === '${want}'`, "B 판이 그대로");
+    await b.waitFor(`document.getElementById('role').textContent.includes('노랑')`, "B 는 여전히 노랑");
   });
 
   await step("B 가 나가면 A 화면에 나가 있음", async () => {
@@ -248,7 +408,7 @@ try {
     await a.waitFor(has(PEOPLE, "나래나가 있음"), "A 가 B 나가 있음을 봄", 5000);
   });
 
-  await step("오류 글이 남아 있지 않음", async () => {
+  await step("오류 글이 남아 있지 않음 (A)", async () => {
     const e1 = await a.evaluate(ERROR);
     if (e1) throw new Error("A 화면 오류: " + e1);
   });

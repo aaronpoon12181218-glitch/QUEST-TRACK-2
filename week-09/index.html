@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>친구와 함께하는 게임</title>
+  <title>네 개 잇기 · 친구와 함께하는 게임</title>
   <style>
     :root {
       --bg: #f4f6fb; --card: #ffffff; --text: #1d2433; --muted: #6b7385;
       --line: #dfe3ec; --accent: #3b6cf6; --accent-text: #ffffff;
       --on: #22a55a; --off: #b4b9c4;
       --err-bg: #fdecec; --err-text: #b42318;
+      --red: #e5383b; --yellow: #f5c518; --board: #2f5bd3; --hole: #f4f6fb;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -17,6 +18,7 @@
         --line: #2c3340; --accent: #6b8cff; --accent-text: #0d1020;
         --on: #3ccf7a; --off: #59606e;
         --err-bg: #3a1d1d; --err-text: #ffb4ab;
+        --board: #2448a8; --hole: #12151c;
       }
     }
     * { box-sizing: border-box; }
@@ -58,13 +60,41 @@
     .dot.on { background: var(--on); }
     .state { color: var(--muted); font-size: 0.85rem; }
 
-    /* 게임: 큰 숫자와 +1 */
+    /* 게임: 네 개 잇기 */
     #game-card { text-align: center; }
-    #count {
-      font-size: clamp(5rem, 28vw, 10rem); font-weight: 800; line-height: 1.1;
-      font-variant-numeric: tabular-nums; margin: 8px 0 16px;
+    .score {
+      display: flex; justify-content: center; align-items: center; gap: 14px;
+      font-size: 1.15rem; font-weight: 700; flex-wrap: wrap;
     }
-    #plus-btn { font-size: 1.6rem; padding: 14px 48px; border-radius: 12px; }
+    .score .who { display: flex; align-items: center; gap: 6px; }
+    .score .num { font-size: 1.8rem; font-variant-numeric: tabular-nums; }
+    .score .draws { width: 100%; color: var(--muted); font-size: 0.85rem; font-weight: 400; }
+    .disc { width: 18px; height: 18px; border-radius: 50%; flex: none; display: inline-block; }
+    .disc.p1 { background: var(--red); }
+    .disc.p2 { background: var(--yellow); }
+    #message { font-size: 1.25rem; font-weight: 700; margin: 10px 0 2px; min-height: 1.6em; }
+    #message.big { font-size: 1.8rem; }
+    #sub { color: var(--muted); font-size: 0.9rem; min-height: 1.4em; margin-bottom: 10px; }
+    #board {
+      display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;
+      background: var(--board); padding: 8px; border-radius: 12px;
+      width: 100%; max-width: 440px; margin: 0 auto;
+    }
+    #board .cell {
+      aspect-ratio: 1; border-radius: 50%; padding: 0; border: 0;
+      background: var(--hole); cursor: default;
+    }
+    #board.can .cell { cursor: pointer; }
+    #board.can .col-hover { box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.55); }
+    #board .cell:disabled { opacity: 1; }
+    #board .cell.p1 { background: var(--red); }
+    #board .cell.p2 { background: var(--yellow); }
+    #board .cell.last { box-shadow: inset 0 0 0 3px rgba(0, 0, 0, 0.35); }
+    #board .cell.win { box-shadow: 0 0 0 4px #ffffff, 0 0 12px 4px #ffffff; }
+    #again-box { margin-top: 14px; }
+    #again-btn { font-size: 1.2rem; padding: 12px 36px; border-radius: 12px; }
+    #again-status { color: var(--muted); font-size: 0.9rem; margin-top: 6px; }
+    #role { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
 
     @media (min-width: 860px) {
       .top-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -74,7 +104,7 @@
 </head>
 <body>
 <main>
-  <h1>친구와 함께하는 게임</h1>
+  <h1>친구와 함께하는 게임 · 네 개 잇기</h1>
   <div class="status" id="status">로그인하는 중…</div>
   <div class="error hidden" id="error" role="alert"></div>
 
@@ -104,15 +134,24 @@
     <ul class="people" id="people"></ul>
   </section>
 
-  <!-- 게임 (그 방의 state 칸) -->
+  <!-- 게임: 네 개 잇기 (그 방의 state 칸) -->
   <section class="card hidden" id="game-card">
-    <div id="count" aria-live="polite">…</div>
-    <button id="plus-btn" type="button" disabled>+1</button>
+    <h2>네 개 잇기</h2>
+    <div class="score" id="score"></div>
+    <div id="message" aria-live="polite">불러오는 중…</div>
+    <div id="sub"></div>
+    <div id="board" role="grid" aria-label="네 개 잇기 판"></div>
+    <div id="again-box" class="hidden">
+      <button id="again-btn" type="button">한 판 더</button>
+      <div id="again-status"></div>
+    </div>
+    <div id="role"></div>
   </section>
 </main>
 
 <script type="module">
   import * as rt from "./realtime.js";
+  import { COLS, ROWS, COLOR, seatOf } from "./game.js";
 
   const $ = (id) => document.getElementById(id);
   const SAVE_ROOM = "week09.room";
@@ -158,38 +197,153 @@
     }
   }
 
-  // ---------- 게임: 숫자 (서버가 받아 준 값만) ----------
-  function drawCount(n) {
-    $("count").textContent = String(n);
-    $("plus-btn").disabled = false;
+  // ---------- 게임: 네 개 잇기 (서버가 받아 준 값만 그린다) ----------
+  let game = null;   // 서버가 받아 준 지금 state (game.js 의 clean 을 거친 값)
+  let busy = false;  // 내가 보낸 것을 서버가 아직 받아 주지 않은 동안 true
+
+  // 판 칸 42개를 한 번만 만든다. 칸을 누르면 그 줄에 돌을 떨어뜨린다.
+  for (let i = 0; i < COLS * ROWS; i++) {
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = "cell";
+    cell.dataset.col = i % COLS;
+    cell.addEventListener("click", () => doDrop(i % COLS));
+    cell.addEventListener("mouseenter", () => hoverCol(i % COLS));
+    cell.addEventListener("mouseleave", () => hoverCol(-1));
+    $("board").append(cell);
+  }
+  function hoverCol(col) {
+    $("board").querySelectorAll(".cell").forEach((c, i) => c.classList.toggle("col-hover", i % COLS === col));
   }
 
-  $("plus-btn").addEventListener("click", async () => {
-    if (!room) return;
-    clearError();
-    try {
-      await room.plusOne(); // 화면 숫자는 여기서 바꾸지 않는다. 서버가 받아 주면 onCount 가 바꾼다.
-    } catch (e) {
-      showError("+1 을 서버에 넣지 못했어요: " + rt.errorText(e));
+  const nameOf = (seat) => (game && game.seats[seat] ? game.seats[seat].name : "?");
+  function disc(seat) {
+    const d = document.createElement("span");
+    d.className = "disc " + seat;
+    return d;
+  }
+
+  function drawGame() {
+    if (!game) return;
+    const me = seatOf(game, myUid);
+    const board = $("board");
+    // 확인 도구가 두 화면을 견줄 때 쓰는 값 (서버 값 그대로)
+    board.dataset.board = game.board;
+    board.dataset.status = game.status;
+    board.dataset.turn = game.turn;
+
+    // 점수 (두 화면 똑같이)
+    const score = $("score");
+    score.replaceChildren();
+    if (game.seats.p1 || game.seats.p2) {
+      const who = (seat) => {
+        const w = document.createElement("span");
+        w.className = "who";
+        w.append(disc(seat), document.createTextNode(game.seats[seat] ? game.seats[seat].name : "(빈자리)"));
+        return w;
+      };
+      const num = (n) => { const s = document.createElement("span"); s.className = "num"; s.textContent = n; return s; };
+      const colon = document.createElement("span");
+      colon.textContent = ":";
+      const draws = document.createElement("div");
+      draws.className = "draws";
+      draws.textContent = `${game.round}번째 판 · 비김 ${game.score.draw}번`;
+      score.append(who("p1"), num(game.score.p1), colon, num(game.score.p2), who("p2"), draws);
     }
-  });
+
+    // 차례·이긴 사람 (두 화면 똑같이) + 아래 작은 글 (나에게만 맞춘 안내)
+    const msg = $("message");
+    const sub = $("sub");
+    msg.classList.remove("big");
+    if (game.status === "waiting") {
+      msg.textContent = "상대를 기다리는 중…";
+      sub.textContent = "두 사람이 모이면 저절로 시작해요.";
+    } else if (game.status === "playing") {
+      msg.textContent = `${nameOf(game.turn)} 차례 (${COLOR[game.turn]})`;
+      sub.textContent = !me ? "구경하는 중이에요."
+        : game.turn === me ? "내 차례예요! 돌을 놓을 줄을 누르세요." : "상대가 두기를 기다리는 중…";
+    } else {
+      msg.classList.add("big");
+      msg.textContent = game.winner === "draw" ? "비겼어요!" : `${nameOf(game.winner)} 이겼어요! 🎉`;
+      sub.textContent = game.winner === "draw" ? "판이 꽉 찼어요." : `${COLOR[game.winner]} 돌 네 개가 이어졌어요.`;
+    }
+
+    // 판
+    const canPlay = !busy && me && game.status === "playing" && game.turn === me;
+    board.classList.toggle("can", !!canPlay);
+    const win = new Set(game.line);
+    board.querySelectorAll(".cell").forEach((cell, i) => {
+      const v = game.board[i];
+      cell.className = "cell"
+        + (v === "1" ? " p1" : v === "2" ? " p2" : "")
+        + (i === game.last ? " last" : "")
+        + (win.has(i) ? " win" : "");
+      cell.disabled = !canPlay;
+      const r = Math.floor(i / COLS) + 1, c = (i % COLS) + 1;
+      cell.setAttribute("aria-label", `${c}줄 ${r}칸 ${v === "1" ? "빨강" : v === "2" ? "노랑" : "빈칸"}`);
+    });
+    if (!canPlay) hoverCol(-1);
+
+    // 한 판 더
+    const againBox = $("again-box");
+    againBox.classList.toggle("hidden", game.status !== "over");
+    if (game.status === "over") {
+      const pressed = (seat) => `${nameOf(seat)} ${game.again[seat] ? "✓ 눌렀음" : "기다리는 중"}`;
+      $("again-status").textContent = `${pressed("p1")} · ${pressed("p2")} (둘 다 눌러야 새로 시작)`;
+      $("again-btn").classList.toggle("hidden", !me);
+      $("again-btn").disabled = busy || !me || game.again[me];
+    }
+
+    // 나는 누구인지
+    $("role").textContent = me ? `나는 ${COLOR[me]} 돌 (${nameOf(me)})`
+      : (game.seats.p1 && game.seats.p2) ? "자리가 다 찼어요. 구경하는 중이에요 👀" : "";
+  }
+
+  async function send(what) {
+    if (!room || busy) return;
+    clearError();
+    busy = true;
+    drawGame();
+    try {
+      await what();
+    } catch (e) {
+      showError(rt.errorText(e));
+    } finally {
+      busy = false;
+      drawGame();
+    }
+  }
+  // 화면 숫자·돌은 여기서 바꾸지 않는다. 서버가 받아 주면 onState 가 바꾼다.
+  const doDrop = (col) => send(() => room.dropAt(col));
+  $("again-btn").addEventListener("click", () => send(() => room.again()));
 
   // ---------- 방 안으로 ----------
-  function openRoom(code) {
+  function openRoom(code, name) {
     if (room) room.leave();
     members = {};
     online = new Set();
     drawPeople();
-    $("count").textContent = "…";
-    $("plus-btn").disabled = true;
+    // 다른 방에 있다가 들어오면 그 방의 판·점수·자리가 남지 않게 지운다
+    game = null;
+    $("message").textContent = "불러오는 중…";
+    $("message").classList.remove("big");
+    $("sub").textContent = "";
+    $("score").replaceChildren();
+    $("role").textContent = "";
+    $("again-box").classList.add("hidden");
+    $("board").classList.remove("can");
+    delete $("board").dataset.board;
+    delete $("board").dataset.status;
+    delete $("board").dataset.turn;
+    $("board").querySelectorAll(".cell").forEach((c) => { c.className = "cell"; c.disabled = true; });
     $("room-title").textContent = `③ 방 ${code} 에 있는 사람들`;
     $("people-card").classList.remove("hidden");
     $("game-card").classList.remove("hidden");
     save(SAVE_ROOM, code);
-    room = rt.enterRoom(code, {
+    room = rt.enterRoom(code, name, {
       onMembers(m) { members = m; drawPeople(); },
       onOnline(s) { online = s; drawPeople(); },
-      onCount(n) { drawCount(n); },
+      onState(s) { game = s; drawGame(); },
       onError(text) { showError(text); },
     });
   }
@@ -224,7 +378,7 @@
       await rt.joinRoom(code, name);
       save(SAVE_NAME, name);
       $("code-input").value = code;
-      openRoom(code);
+      openRoom(code, name);
     } catch (e) {
       showError("방에 들어가지 못했어요: " + rt.errorText(e));
     } finally {
@@ -260,10 +414,12 @@
     const savedRoom = load(SAVE_ROOM);
     if (savedRoom && rt.isValidCode(savedRoom)) {
       const name = await rt.myNameIn(savedRoom);
+      // 서버에 묻는 사이 내가 다른 방에 들어갔으면, 지난 방으로 되돌리지 않는다
+      if (room) return;
       if (name) {
         $("code-input").value = savedRoom;
         $("name-input").value = name;
-        openRoom(savedRoom);
+        openRoom(savedRoom, name);
       } else {
         save(SAVE_ROOM, null);
       }
