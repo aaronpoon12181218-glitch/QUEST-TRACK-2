@@ -165,6 +165,7 @@
 <script type="module">
   import * as rt from "./realtime.js";
   import { COLS, ROWS, COLOR, WAIT_MS, seatOf } from "./game.js";
+  import * as confetti from "./confetti.js";
 
   const $ = (id) => document.getElementById(id);
   const SAVE_ROOM = "week09.room";
@@ -344,6 +345,7 @@
 
   // ---------- 처음 화면으로 ----------
   function goHome() {
+    confetti.stop();
     if (room) room.leave();
     room = null;
     game = null;
@@ -378,6 +380,7 @@
 
   // ---------- 방 안으로 ----------
   function openRoom(code, name) {
+    confetti.stop();
     if (room) room.leave();
     members = {};
     online = new Set();
@@ -405,7 +408,17 @@
     room = rt.enterRoom(code, name, {
       onMembers(m) { members = m; drawPeople(); },
       onOnline(s) { online = s; drawPeople(); },
-      onState(s) { game = s; drawGame(); },
+      onState(s) {
+        const before = game;
+        game = s;
+        drawGame();
+        // 하던 판이 누군가의 승리로 끝나는 것을 본 순간 색종이 (비기면 없음)
+        if (before && before.status === "playing" && before.round === s.round
+            && s.status === "over" && (s.winner === "p1" || s.winner === "p2")) {
+          confetti.launch(confetti.seedOf(s), s.winner);
+        }
+        if (s.status === "playing") confetti.stop(); // 한 판 더로 새 판이 시작되면 치운다
+      },
       onError(text) { showError(text); },
     });
   }

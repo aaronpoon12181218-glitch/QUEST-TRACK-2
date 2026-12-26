@@ -373,6 +373,21 @@ try {
       if (w !== 4) throw new Error(`이은 칸 표시가 ${w}개`);
     }
     if ((await a.evaluate(BOARD)) !== (await b.evaluate(BOARD))) throw new Error("두 화면의 판이 다름");
+  });
+
+  await step("이기면 두 화면에 같은 색종이가 날림", async () => {
+    const CONF = `(document.getElementById('confetti') ? document.body.dataset.confetti : '')`;
+    const ca = await a.waitFor(CONF, "A 색종이", 3000);
+    const cb = await b.waitFor(CONF, "B 색종이", 3000);
+    console.log(`        색종이 표시 A ${ca} · B ${cb}`);
+    if (ca !== cb) throw new Error("두 화면의 색종이가 다름");
+    // 같은 시각(시작 1.2초 뒤)에 조각들이 같은 자리인지: 두 화면에서 직접 계산해 견준다
+    const AT = `import('./confetti.js').then((c) => JSON.stringify(c.makePieces(document.body.dataset.confettiSeed, document.body.dataset.confettiWinner).map((p) => c.placeAt(p, 1.2))))`;
+    const [pa, pb] = [await a.evaluate(AT), await b.evaluate(AT)];
+    if (pa !== pb) throw new Error("같은 시각의 색종이 자리가 다름");
+    await a.shot("w09-confetti-A.png");
+    await b.shot("w09-confetti-B.png");
+    await a.waitFor(`!document.getElementById('confetti')`, "A 색종이가 끝남", 8000);
     await a.shot("w09-win-A.png");
     await b.shot("w09-win-B.png");
   });
